@@ -1,0 +1,48 @@
+name: build-kit
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  kit:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境
+        run: |
+          brew install portaudio cmake
+          python3 --version
+
+      - name: 编译浮层与控制台
+        run: |
+          ./hud/build.sh
+          ./panel/build.sh
+
+      - name: 编译原生识别库（NPC/警频用）
+        run: |
+          cmake -S native -B build/native -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native --parallel 4
+          cp build/native/compat/libgamesub_compat.dylib vendor/gamesub/ || true
+          cp build/native/stream/libgs_stream_native.dylib vendor/gamesub/ || true
+
+      - name: 打三个 profile 的安装包
+        run: |
+          for p in light street full; do
+            ./tools/make_kit.sh "$p"
+          done
+
+      - name: 生成校验文件
+        run: |
+          cd dist
+          shasum -a 256 *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
