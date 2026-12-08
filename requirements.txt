@@ -1,0 +1,10 @@
+# SubCap 运行依赖（Python 3.11+）
+numpy>=1.26
+scipy>=1.16
+soundfile>=0.13
+sounddevice>=0.5
+srt>=3.5
+webvtt-py>=0.5
+psutil>=6
+numba
+zstandard

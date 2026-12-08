@@ -1,5 +1,5 @@
 # 运行产物 / 数据（不入库）
-GameSub/
+/GameSub/
 downloads/
 logs/
 dist/
@@ -35,3 +35,6 @@ AGENTS.md
 build/
 dist/
 *.spec
+
+# vendored 上游包里的缓存
+vendor/**/__pycache__/
