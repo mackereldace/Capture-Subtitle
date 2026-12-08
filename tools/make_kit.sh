@@ -13,7 +13,12 @@ MODE="${2:-download}"          # download | --bundle
 OUT="${3:-$ROOT/dist}"
 NAME="SubCap-$PROFILE"
 KIT="$OUT/$NAME"
-PY="$ROOT/venv/bin/python"
+# 本地有 venv 就用它，CI/干净环境退回系统 python
+if [ -x "$ROOT/venv/bin/python" ]; then
+  PY="$ROOT/venv/bin/python"
+else
+  PY="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+fi
 
 case "$PROFILE" in
   light)  RES="radio music" ;;
