@@ -15,6 +15,7 @@ if [ "${1:-}" = "--rebuild" ] || [ ! -x "$HOST_SRC/SubCapHost" ]; then
     --paths vendor --add-data "vendor/gamesub:gamesub" \
     --add-binary "vendor/gamesub/libgamesub_compat.dylib:." \
     --add-binary "vendor/gamesub/libgs_stream_native.dylib:." \
+    --add-data "tools/bootstrap.py:tools" \
     --collect-submodules gamesub --hidden-import numba \
     --hidden-import scipy.signal --hidden-import scipy.ndimage \
     --distpath dist/pyi --workpath build/pyi host.py >/dev/null

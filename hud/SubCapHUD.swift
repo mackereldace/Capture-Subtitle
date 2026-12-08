@@ -2154,6 +2154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NotificationCenter.default.addObserver(forName: .enterEditMode, object: nil, queue: .main) { [weak self] _ in
             self?.enterEditMode()
         }
+        checkLibrariesAtLaunch()
+
         // 启动阶段不 fork：GUI 进程在 launch 回调里 fork 会和窗口服务器互相等死
         if HostRunner.shared.available {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -2194,6 +2196,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.windows.forEach { $0.orderFrontRegardless() }
         }
         if DBG { NSLog("GTA6SubHUD 启动，字体 %@ / %@，端口 %@", Typeface.han, Typeface.latin, PORTS.joined(separator: ",")) }
+    }
+
+    // MARK: 首次启动：没有识别库就引导下载
+
+    private func checkLibrariesAtLaunch() {
+        let root = OverlaySettings.dataRoot
+        DispatchQueue.global(qos: .userInitiated).async {
+            let manifest = root.appendingPathComponent("GameSub/resources.json")
+            guard !FileManager.default.fileExists(atPath: manifest.path) else { return }
+            DispatchQueue.main.async { self.promptDownloadLibraries() }
+        }
+    }
+
+    private func promptDownloadLibraries() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "还没有识别库"
+        alert.informativeText = "显示字幕需要离线声纹库。电台 + 歌曲约 120 MB，从上游 GitHub Releases 下载并逐个校验 SHA-256。\n\n当前位置：\(OverlaySettings.dataRoot.path)"
+        alert.addButton(withTitle: "下载（约 120 MB）")
+        alert.addButton(withTitle: "打开设置")
+        alert.addButton(withTitle: "稍后")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            startFirstDownload()
+        case .alertSecondButtonReturn:
+            settingsWindow.show()
+        default:
+            break
+        }
+    }
+
+    private func startFirstDownload() {
+        HostRunner.shared.download("light") { error in
+            if !error.isEmpty {
+                DispatchQueue.main.async {
+                    let alert = NSAlert()
+                    alert.messageText = "下载没有启动"
+                    alert.informativeText = error
+                    alert.runModal()
+                }
+                return
+            }
+            // 轮询等下载完成，然后自动起宿主
+            func poll(_ tries: Int) {
+                let manifest = OverlaySettings.dataRoot.appendingPathComponent("GameSub/resources.json")
+                if FileManager.default.fileExists(atPath: manifest.path) {
+                    HostRunner.shared.stop()
+                    HostRunner.shared.start { _ in }
+                    self.makeStatusItem()
+                    return
+                }
+                guard tries > 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll(tries - 1) }   // 自身递归，无需 self
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { poll(300) }
+        }
     }
 
     private var handles: [(Block, NSWindow)] = []

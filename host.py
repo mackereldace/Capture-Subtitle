@@ -21,7 +21,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_RESOURCES = HERE / 'GameSub' / 'resources.json'
+def data_root() -> Path:
+    """数据根：app 内运行时用 ~/Library/Application Support/SubCap；否则用脚本目录。"""
+    env = os.environ.get('GTA6_SUB_DATA')
+    if env:
+        return Path(env).expanduser()
+    if os.environ.get('GTA6_SUB_BUNDLED') == '1':
+        return Path.home() / 'Library' / 'Application Support' / 'SubCap'
+    return HERE
+
+
+ROOT = data_root()
+DEFAULT_RESOURCES = ROOT / 'GameSub' / 'resources.json' 
 for candidate in (HERE / 'src' / 'veyra' / 'scripts' / 'gamesub' / 'python',
                   HERE / 'src',
                   HERE / 'vendor'):
