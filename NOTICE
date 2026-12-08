@@ -1,0 +1,25 @@
+GTA6 本地化字幕 · macOS（GTA6Sub-macOS）
+========================================
+
+本仓库包含第三方代码，均按原许可分发。
+
+1. GameSub 识别层（vendor/gamesub/）
+   来源：https://github.com/liusihang/Veyra-LocalizationPlus
+   路径：scripts/gamesub/python/gamesub
+   许可：GPL-3.0（见 vendor/gamesub/LICENSE-GPL-3.0.txt）
+   说明：原样 vendored，未修改。上游作者为 liusihang 与 Likely7（Veyra 本体）。
+   上游又引用了第三方组件，见其 THIRD_PARTY_NOTICES.md。
+
+2. 字体（不随仓库分发，由 tools/bootstrap.py 从上游仓库下载）
+   Source Han Sans SC —— SIL Open Font License 1.1（Adobe）
+   Roboto Condensed     —— Apache License 2.0（Google）
+   下载后会放在 hud/fonts/，许可文本随字体一并下载。
+
+3. 识别数据库（不随仓库分发）
+   由 tools/bootstrap.py 从上游 GitHub Releases 下载，逐个核对发布页公示的 SHA-256。
+   库内容为音频指纹、字幕与元数据，不含游戏原始音频。
+
+4. 本仓库原创部分（如无特别说明）
+   许可：GPL-3.0（因为运行时与 GameSub 组合成同一程序分发）
+
+上游未对本项目背书。

@@ -1,0 +1,37 @@
+# 运行产物 / 数据（不入库）
+GameSub/
+downloads/
+logs/
+dist/
+data/
+venv/
+__pycache__/
+*.pyc
+
+# 上游源码 clone（不入库；vendor/ 里只放需要的包）
+src/
+
+# 构建产物
+hud/build/
+hud/build/GTA6SubHUD.app/
+panel/build/
+*.icns.iconset
+hud/icon.iconset/
+
+# 运行期配置与日志
+settings.json
+config.json
+*.log
+hud/fonts/*.otf
+hud/fonts/*.ttf
+
+# 本机部署笔记（含本地路径，不入库）
+docs/README-本机部署.md
+AGENTS.md
+
+.DS_Store
+
+# PyInstaller 工作目录与生成文件
+build/
+dist/
+*.spec

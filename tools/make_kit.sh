@@ -1,0 +1,143 @@
+#!/bin/bash
+# 造一个可以发给别人的整合包
+#
+#   ./tools/make_kit.sh light            下载版（推荐）：包只有 ~20MB，库由对方用下载器现拉
+#   ./tools/make_kit.sh street           同上，多一个路人库
+#   ./tools/make_kit.sh full             同上，含警频（对方要下 2.2GB）
+#   ./tools/make_kit.sh light --bundle   离线版：把库也打进包里（发大文件时用）
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+PROFILE="${1:-light}"
+MODE="${2:-download}"          # download | --bundle
+OUT="${3:-$ROOT/dist}"
+NAME="SubCap-$PROFILE"
+KIT="$OUT/$NAME"
+PY="$ROOT/venv/bin/python"
+
+case "$PROFILE" in
+  light)  RES="radio music" ;;
+  street) RES="radio music npc" ;;
+  full)   RES="radio music npc police" ;;
+  *) echo "未知 profile: $PROFILE（light / street / full）"; exit 1 ;;
+esac
+
+echo "== 打包 ${NAME}（${RES}，模式 ${MODE}）=="
+rm -rf "$KIT"; mkdir -p "$KIT"/{GameSub,hud,tools,wheels,src}
+
+# 1) 代码
+cp host.py "$KIT/"
+cp -R vendor/gamesub "$KIT/src/"
+cp vendor/gamesub/*.dylib "$KIT/src/gamesub/" 2>/dev/null || true
+cp tools/bootstrap.py tools/doctor.py tools/fake_state.py "$KIT/tools/" 2>/dev/null || true
+
+# 2) 识别库
+if [ "$MODE" = "--bundle" ]; then
+  for r in $RES; do cp -R "GameSub/$r" "$KIT/GameSub/$r"; done
+  cp GameSub/prepare-ready.txt "$KIT/GameSub/" 2>/dev/null || true
+  "$PY" - "$KIT" $RES <<'PYEOF'
+import json, sys
+from pathlib import Path
+kit = Path(sys.argv[1]); wanted = set(sys.argv[2:])
+src = json.loads(Path('GameSub/resources.json').read_text('utf-8'))
+rows, kept = [], []
+for row in src['resources']:
+    rid = row['id']; short = 'police' if rid.startswith('police') else rid
+    if short in wanted:
+        rows.append(dict(row, enabled=True)); kept.append(rid)
+(kit / 'GameSub/resources.json').write_text(
+    json.dumps(dict(src, resources=rows), ensure_ascii=False, indent=2), encoding='utf-8')
+print('  保留资源:', ', '.join(kept))
+PYEOF
+else
+  echo "  下载版：库不打包，由对方运行 tools/bootstrap.py 现拉"
+fi
+
+# 3) 浮层 app（字体由下载器现拉）
+cp -R hud/build/SubCap.app "$KIT/hud/"
+mkdir -p "$KIT/hud/fonts"
+
+# 4) 依赖：下载版走 PyPI（几秒），--bundle 才带离线 wheel
+if [ "$MODE" = "--bundle" ]; then
+  echo "  导出 wheel…"
+  "$PY" -m pip download -q -d "$KIT/wheels" \
+    "numpy>=1.26" "scipy>=1.16" "soundfile>=0.13" "sounddevice>=0.5" \
+    "srt>=3.5" "webvtt-py>=0.5" "psutil>=6" "numba" "zstandard" \
+    "setuptools" "wheel" 2>/dev/null || true
+else
+  rmdir "$KIT/wheels" 2>/dev/null || true
+fi
+
+printf "numpy>=1.26\nscipy>=1.16\nsoundfile>=0.13\nsounddevice>=0.5\nsrt>=3.5\nwebvtt-py>=0.5\npsutil>=6\nnumba\nzstandard\n" > "$KIT/requirements.txt"
+
+# 5) 脚本
+cat > "$KIT/安装.command" <<'EOS'
+#!/bin/bash
+# 首次使用：离线装依赖（不联网）
+set -e
+cd "$(dirname "$0")"
+PY="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
+"$PY" -c 'import sys; assert sys.version_info >= (3,11), "需要 Python 3.11+；先执行：brew install python@3.13"'
+[ -d venv ] || "$PY" -m venv venv
+if [ -d wheels ]; then
+  ./venv/bin/pip install -q --no-index --find-links wheels -r requirements.txt
+else
+  ./venv/bin/pip install -q -r requirements.txt
+fi
+echo
+echo "依赖装好了。下一步双击「下载识别库.command」。"
+read -n 1 -s -r -p "按任意键关闭…"
+EOS
+chmod +x "$KIT/安装.command"
+
+cat > "$KIT/下载识别库.command" <<EOS
+#!/bin/bash
+cd "\$(dirname "\$0")"
+[ -x venv/bin/python ] || { echo "先双击「安装.command」"; read -n 1 -s -r -p "按任意键关闭…"; exit 1; }
+./venv/bin/python tools/bootstrap.py --profile $PROFILE "\$@"
+read -n 1 -s -r -p "按任意键关闭…"
+EOS
+chmod +x "$KIT/下载识别库.command"
+
+cat > "$KIT/启动.command" <<'EOS'
+#!/bin/bash
+cd "$(dirname "$0")"
+[ -x venv/bin/python ] || { echo "先双击「安装.command」"; exit 1; }
+[ -f GameSub/resources.json ] || { echo "还没下载识别库：双击「下载识别库.command」"; exit 1; }
+mkdir -p logs
+nohup ./venv/bin/python host.py --port 8766 > logs/host.log 2>&1 &
+sleep 3
+open hud/SubCap.app
+echo "已启动：浮层在菜单栏「字」；日志 logs/host.log"
+read -n 1 -s -r -p "按任意键关闭本窗口（识别继续跑）…"
+EOS
+chmod +x "$KIT/启动.command"
+
+cat > "$KIT/README.txt" <<'EOT'
+GTA6 本地化字幕（macOS）
+
+一、需要
+  · macOS 13+；Homebrew Python 3.11+  →  brew install python@3.13
+  · HDMI 采集卡（或任何 macOS 认得的音频输入）
+
+二、四步
+  1. 双击「安装.command」        装依赖（离线，从包里的 wheels 装）
+  2. 双击「下载识别库.command」   从 GitHub 拉识别库（电台+歌曲约 110 MB）
+  3. 双击「启动.command」        起识别 + 开浮层
+  4. 菜单栏「字」→ 设置…         调位置/字号/歌词
+
+三、第一次校准
+  ./venv/bin/python host.py --list-devices      看采集卡编号
+  ./venv/bin/python host.py --device 2          看电平是否 -40 ~ -10 dB
+  游戏内：对白音量 10、其余 5；主机声音输出 Linear PCM
+
+四、库从哪来
+  全部来自开源项目 liusihang/Veyra-LocalizationPlus 的 Releases，
+  下载器按发布页公示的 SHA-256 逐个校验，不一致就中止。
+  想加路人/警频：重新跑「下载识别库.command」并加参数 --profile street / full
+EOT
+
+echo "== 压缩 =="
+( cd "$OUT" && rm -f "$NAME.zip" && zip -qr "$NAME.zip" "$NAME" )
+du -sh "$KIT" "$OUT/$NAME.zip"
+echo "完成：$OUT/$NAME.zip"
