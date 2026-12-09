@@ -1,63 +1,83 @@
-# Capture Subtitle · macOS
+# SubCap
+
+**macOS 上的离线声纹字幕浮层。** 采集卡或系统音频进，本机指纹匹配，原生透明浮层出字幕——不联网、不改游戏、不需要 Windows。
+
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/mackereldace/Capture-Subtitle?label=release)](https://github.com/mackereldace/Capture-Subtitle/releases/latest)
+
+![警频卡](docs/screenshots/police-card.jpg)
+
+## 它做什么
 
 把 [Veyra-LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus) 的离线音频指纹识别搬到 macOS：
-**采集卡音频 → 本机指纹匹配 → 独立透明字幕浮层**，不装 Windows、不跑 Veyra、不需要联网。
-
-> Capture Subtitle 是 [Veyra-LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus)（fork 自 [Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo)）的 macOS 浮层版本，遵循上游 GPL-3.0 许可。详见[项目声明](DECLARATION.md)。
 
 ```
-HDMI 采集卡 ──► host.py ──► GameSub 指纹匹配 ──► 127.0.0.1:8766/state ──► SubCap.app
+采集卡 / 系统音频 ──► SubCapHost ──► 本机指纹匹配 ──► 127.0.0.1:8766/state ──► 透明浮层
 ```
 
-## 特点
+- **电台 / 播客**：逐句中英双语字幕，带来源标签
+- **歌曲歌词**：滚动三行，当前句高亮，可放左右两侧
+- **街头路人**：路人对白，前缀淡黄色
+- **警频情报**：通缉状态、出警单位、载具、位置、嫌犯外貌与衣着
 
-- **不修改游戏本体**，不碰主机，采集卡/本地音频流即可驱动
-- **完全离线**：声纹匹配在本地跑，不占显卡、不需要联网
-- **独立浮层**：原生 NSWindow，叠在任何播放器/采集预览上，点击穿透
-- **字幕、歌词、警频卡**三类显示，排版对齐上游（思源黑体/Roboto Condensed、1920×1080 设计画布）
-- 可拖动排版 + 设置面板 + 控制台，全部实时生效
+识别全程在本机完成，除下载识别库外不联网。
 
-## 安装（macOS 13+）
+## 效果
 
-准备：`brew install python@3.13`，一块能被 macOS 认到的采集卡。
+| 电台字幕 | 歌词 |
+|---|---|
+| ![字幕](docs/screenshots/subtitles.jpg) | ![歌词](docs/screenshots/lyrics.jpg) |
+
+## 安装
+
+### 方式一：下载应用（推荐）
+
+1. 从 [Releases](https://github.com/mackereldace/Capture-Subtitle/releases/latest) 下载 `SubCap-app.zip`
+2. 解压后把 `SubCap.app` 拖进「应用程序」
+3. 首次打开：右键 → 打开（应用未做公证，系统会拦一次）
+4. 首次启动会提示下载识别库（电台 + 歌曲约 120 MB），下载完自动开始识别
+
+### 方式二：从源码构建
 
 ```bash
-git clone --depth 1 https://github.com/<you>/<repo>.git gta6-locsync
-cd gta6-locsync
+git clone https://github.com/mackereldace/Capture-Subtitle
+cd Capture-Subtitle
+brew install portaudio cmake
 python3.13 -m venv venv && ./venv/bin/pip install -r requirements.txt
-./venv/bin/python tools/bootstrap.py --profile light   # 拉识别库（约 120MB，校验 SHA-256）
-./hud/build.sh                                          # 编译浮层
+./venv/bin/python tools/bootstrap.py --profile light   # 拉识别库与字体
+./hud/build.sh && ./panel/build.sh                     # 编译浮层与控制台
 ./venv/bin/python host.py                              # 起识别
-open hud/build/SubCap.app                          # 开浮层
+open hud/build/SubCap.app                              # 开浮层
 ```
 
-库里没有的语音场景不会出字，这是刻意的：不做实时机翻，只显示**库里已有的**翻译。
+`./tools/build_app.sh` 可以打成单个 `dist/SubCap.app`（含 PyInstaller 封装的识别宿主）。
 
-## 三档配置
+## 识别库
 
-| profile | 首次下载 | CPU / 内存 | 内容 |
+| profile | 首次下载 | 内容 | CPU / 内存 |
 |---|---|---|---|
-| `light` | 122 MB | 1 核 / 200 MB | 电台、播客、歌曲歌词 |
-| `street` | 219 MB | 2.2 核 / 700 MB | 加街头路人 |
-| `full` | 2.4 GB | 2.6 核 / 1.4 GB | 加百万级警频索引 |
+| `light` | 122 MB | 电台、播客、歌曲 | 1 核 / 200 MB |
+| `street` | 219 MB | 加街头路人 | 2.2 核 / 700 MB |
+| `full` | 2.4 GB | 加百万级警频索引（还原后约 6 GB） | 2.6 核 / 1.4 GB |
 
-## 目录
+库里没有的语音不会出字——本项目**不做实时机翻**，只显示识别库中已有的翻译。
 
-| 路径 | 作用 |
-|---|---|
-| `host.py` | 采集 → 匹配 → HTTP 状态；含离线回放、设备列举、自检 |
-| `hud/` | 浮层（Swift）：字幕/歌词/警频卡、设置面板、拖动排版 |
-| `panel/` | 控制台（SwiftUI）：开关、场景、采集卡选择 |
-| `tools/bootstrap.py` | 从上游 Releases 拉库 + 字体，逐个校验 SHA-256 |
-| `tools/make_kit.sh` | 打「发给别人」的安装包（下载版 1.1MB / 离线版） |
-| `vendor/gamesub/` | 上游识别层，GPL-3.0，原样 vendored |
+## 设置要点
 
-## 声明
+菜单栏 **字** → 设置…
 
-本项目是 [Veyra-LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus) 的 macOS 构建与前端，
-识别层与数据库均来自上游，遵循上游的 GPL-3.0 许可。完整说明见 [项目声明](DECLARATION.md)。
+- **音频输入**：先在这里选采集卡。插着麦克风时不要选错设备
+- **识别库位置**：默认在 `~/Library/Application Support/SubCap`，可以指到外置盘
+- **字幕 / 歌词 · 警频**：字号、位置、描边、行距、缩放，改完立刻在浮层上生效
+- **布局**：多显示器选择，拖动模式下手动摆放三块内容
+- 改动只在点「保存」后落盘，关窗口会提示未保存
 
-## 许可
+## 许可与声明
 
-GPL-3.0。上游代码归属见 [NOTICE](NOTICE)。本项目与 Rockstar Games 无关，
-不含游戏本体、不提供破解；识别库只含指纹、字幕与元数据，不含游戏原始音频。
+本项目是 [Veyra-LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus)（fork 自 [Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo)）的 macOS 封装，识别层与识别库均来自上游，遵循 **GPL-3.0**。
+
+- 不含游戏本体、游戏音频或任何破解内容
+- 不绕过 DRM、不修改主机与游戏进程
+- 与 Rockstar Games、Take-Two Interactive 无关联
+
+完整说明见 [项目声明](DECLARATION.md)。
