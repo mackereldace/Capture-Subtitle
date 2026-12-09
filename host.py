@@ -62,12 +62,11 @@ def pick_device(spec: str | None) -> int:
     if not devices:
         raise SystemExit('没有可用的录音设备：请确认采集卡已连接、系统已授权麦克风权限')
     if spec is None or spec == '':
-        for needle in ('SAV2503', 'USB', 'HDMI', 'Capture', '采集'):
-            for index, name, host, rate, channels in devices:
-                if isinstance(index, int) and needle.lower() in str(name).lower():
-                    print(f'[host] 采集设备 {index}: {device_name(index)}', flush=True)
-                    return index
-        index = devices[0][0]
+        # 不猜设备：没指定就用系统默认输入
+        import sounddevice as sd
+        index = int(sd.default.device[0])
+        print(f'[host] 未指定设备，使用系统默认输入 {index}: {device_name(index)}', flush=True)
+        return index
     elif spec.lstrip('-').isdigit():
         index = int(spec)
     else:

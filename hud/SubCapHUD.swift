@@ -85,6 +85,8 @@ final class OverlaySettings {
     // 分通道
     var police = true
     var policeScale = 1.0
+    var deviceIndex = -1           // -1 = 交给宿主自己挑；>=0 = 用户指定
+    var acceptedNotice = 0          // 首次启动声明确认标记（1=已确认）
     var policeStyle = 0        // 0 战术框 / 1 方格 / 2 清单
     var lyric = true
     var lyricScale = 1.0
@@ -188,6 +190,8 @@ final class OverlaySettings {
         if let v = root["testCard"] as? Bool { testCard = v }
         if let v = root["screenIndex"] as? Int { screenIndex = max(-1, v) }
         if let v = root["police"] as? Bool { police = v }
+        if let v = root["deviceIndex"] as? Int { deviceIndex = v }
+        if let v = root["acceptedNotice"] as? Int { acceptedNotice = v }
         if let v = root["policeStyle"] as? Int { policeStyle = min(5, max(0, v)) }
         if let v = root["policeScale"] as? Double { policeScale = min(1.6, max(0.6, v)) }
         if let v = root["lyric"] as? Bool { lyric = v }
@@ -208,7 +212,8 @@ final class OverlaySettings {
         doc["systemFont"] = systemFont; doc["testCard"] = testCard; doc["screenIndex"] = screenIndex
         doc["police"] = police; doc["policeScale"] = policeScale; doc["policeStyle"] = policeStyle
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
-        doc["enabled"] = enabled
+        doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
+        doc["deviceIndex"] = deviceIndex
         return doc
     }
 
@@ -222,7 +227,8 @@ final class OverlaySettings {
         doc["systemFont"] = systemFont; doc["testCard"] = testCard; doc["screenIndex"] = screenIndex
         doc["police"] = police; doc["policeScale"] = policeScale; doc["policeStyle"] = policeStyle
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
-        doc["enabled"] = enabled
+        doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
+        doc["deviceIndex"] = deviceIndex
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.file)
             stamp = (try? FileManager.default.attributesOfItem(atPath: Self.file.path))?[.modificationDate] as? Date
@@ -1591,10 +1597,42 @@ struct SettingsView: View {
     @State private var libraryStatus = ""
     @State private var downloading = false
     @State private var checking = false
+    @State private var devices: [HostRunner.DeviceEntry] = []
+    @State private var deviceStatus = ""
     @State private var justChecked = false
 
     private var dataTab: some View {
         Form {
+            Section {
+                HStack {
+                    Text("采集设备")
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { OverlaySettings.shared.deviceIndex },
+                        set: { newValue in
+                            OverlaySettings.shared.deviceIndex = newValue
+                            OverlaySettings.shared.save()
+                            HostRunner.shared.stop()
+                            HostRunner.shared.start { _ in }
+                        })) {
+                        Text("系统默认输入").tag(-1)
+                        ForEach(devices) { d in
+                            Text("[\(d.id)] \(d.label)").tag(d.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240, alignment: .trailing)
+                }
+                HStack(spacing: 8) {
+                    Button("刷新设备列表") { refreshDevices() }
+                        .controlSize(.small)
+                    Spacer()
+                    Text(deviceStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("音频输入")
+            }
+
             Section {
                 LabeledContent("识别库位置") {
                     Text(dataRootPath)
@@ -1669,7 +1707,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { self.refreshLibrary() }
+        .onAppear { self.refreshLibrary(); self.refreshDevices() }
     }
 
     private func chooseDataRoot() {
@@ -1710,6 +1748,14 @@ struct SettingsView: View {
                 }
                 RunLoop.main.add(timer, forMode: .common)
             }
+        }
+    }
+
+    private func refreshDevices() {
+        deviceStatus = "读取中…"
+        HostRunner.shared.listDevices { list in
+            devices = list
+            deviceStatus = list.isEmpty ? "没有找到输入设备" : "\(list.count) 个输入设备"
         }
     }
 
@@ -2026,6 +2072,9 @@ final class HostRunner {
         let p = Process()
         p.executableURL = exe
         p.arguments = ["--port", "8766", "--resources", resources.path]
+        if OverlaySettings.shared.deviceIndex >= 0 {
+            p.arguments! += ["--device", String(OverlaySettings.shared.deviceIndex)]
+        }
         var env = ProcessInfo.processInfo.environment
         env["GTA6_SUB_BUNDLED"] = "1"
         env["GTA6_SUB_DATA"] = root.path
@@ -2053,6 +2102,35 @@ final class HostRunner {
             }
         }
         completion?(nil)
+    }
+
+    struct DeviceEntry: Identifiable, Hashable {
+        var id: Int
+        var label: String
+    }
+
+    /// 让用户直接选设备，不做任何猜测
+    func listDevices(_ completion: @escaping ([DeviceEntry]) -> Void) {
+        guard let exe = executable else { completion([]); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = exe
+            p.arguments = ["--list-devices"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = Pipe()
+            do { try p.run() } catch { completion([]); return }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let text = String(data: data, encoding: .utf8) ?? ""
+            var entries: [DeviceEntry] = []
+            for line in text.split(separator: "\n") {
+                let cols = line.split(separator: "\t").map(String.init)
+                guard cols.count >= 5, let index = Int(cols[0]) else { continue }
+                entries.append(DeviceEntry(id: index, label: "\(cols[4])（\(cols[2])）"))
+            }
+            DispatchQueue.main.async { completion(entries) }
+        }
     }
 
     func download(_ profile: String, completion: @escaping (String) -> Void) {
@@ -2154,7 +2232,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NotificationCenter.default.addObserver(forName: .enterEditMode, object: nil, queue: .main) { [weak self] _ in
             self?.enterEditMode()
         }
-        checkLibrariesAtLaunch()
+        if OverlaySettings.shared.acceptedNotice < 1 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.showNotice(markSeen: true)
+                self?.checkLibrariesAtLaunch()
+            }
+        } else {
+            checkLibrariesAtLaunch()
+        }
 
         // 启动阶段不 fork：GUI 进程在 launch 回调里 fork 会和窗口服务器互相等死
         if HostRunner.shared.available {
@@ -2198,6 +2283,104 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if DBG { NSLog("GTA6SubHUD 启动，字体 %@ / %@，端口 %@", Typeface.han, Typeface.latin, PORTS.joined(separator: ",")) }
     }
 
+    // MARK: 首次启动声明
+
+    private struct NoticeView: View {
+        var onClose: (Bool) -> Void          // true = 点了「项目声明」
+
+        private let lead = "SubCap 是 Veyra-LocalizationPlus 的 macOS 封装版本。"
+        private let bullets = [
+            "识别层与识别库来自上游（fork 自 Veyra-NRVideo）",
+            "本项目为上游仓库的 macOS 浮层实现：音频采集、透明浮层、设置面板、识别库下载",
+            "不做实时机器翻译，只显示识别库里已有的翻译；除下载识别库外全程离线",
+            "不含游戏本体、游戏音频或任何破解内容",
+        ]
+        private let footer = "Grand Theft Auto、Rockstar Games 等名称与商标归其各自所有者，本项目为非官方第三方工具，与其无关联。"
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 44, height: 44)
+                    Text("关于 SubCap")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+
+                Text(lead)
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(bullets, id: \.self) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: 9) {
+                            Text("•").font(.system(size: 12)).foregroundStyle(.tertiary)
+                            Text(line)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                Divider()
+
+                Text(footer)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button("项目声明") { onClose(true) }
+                        .controlSize(.large)
+                    Button("知道了") { onClose(false) }
+                        .controlSize(.large)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 18)
+            .frame(width: 520, alignment: .leading)
+            .background(.regularMaterial)
+        }
+    }
+
+    func showNotice(markSeen: Bool) {
+        NSApp.activate(ignoringOtherApps: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
+                              styleMask: [.titled, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.isMovableByWindowBackground = true
+        window.level = .floating
+        var openedDeclaration = false
+        let view = NoticeView { wantsDeclaration in
+            openedDeclaration = wantsDeclaration
+            NSApp.stopModal()
+        }
+        let hosting = NSHostingView(rootView: view)
+        window.contentView = hosting
+        window.setContentSize(hosting.fittingSize)      // 去掉多余的大额头
+        window.center()
+        NSApp.runModal(for: window)
+        window.orderOut(nil)
+        if openedDeclaration,
+           let url = URL(string: "https://github.com/mackereldace/Capture-Subtitle/blob/main/DECLARATION.md") {
+            NSWorkspace.shared.open(url)
+        }
+        if markSeen {
+            OverlaySettings.shared.acceptedNotice = 1
+            OverlaySettings.shared.save()
+        }
+    }
+
     // MARK: 首次启动：没有识别库就引导下载
 
     private func checkLibrariesAtLaunch() {
@@ -2218,12 +2401,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.addButton(withTitle: "打开设置")
         alert.addButton(withTitle: "稍后")
         switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            startFirstDownload()
-        case .alertSecondButtonReturn:
-            settingsWindow.show()
-        default:
-            break
+        case .alertFirstButtonReturn: startFirstDownload()
+        case .alertSecondButtonReturn: settingsWindow.show()
+        default: break
         }
     }
 
@@ -2402,6 +2582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
 
         // 设置（按 macOS 习惯放在退出上方）
+        menu.addItem(withTitle: "关于 SubCap", action: #selector(aboutSubCap), keyEquivalent: "").target = self
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出", action: #selector(quit), keyEquivalent: "").target = self
@@ -2413,6 +2594,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWasVisible = false
 
     @objc func openSettings() { settingsWindow.show() }
+
+    @objc func aboutSubCap() { showNotice(markSeen: false) }
 
     @objc func toggleHost() {
         if HostRunner.shared.running {
