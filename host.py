@@ -486,8 +486,13 @@ POLICE_LOG_MAX = 256 * 1024
 _last_police_signature = None
 
 
+LOGGING = os.environ.get('SUBCAP_LOG') == '1'      # 浮层里「记录调试日志」开关
+
+
 def log_police(card: dict, raw: dict) -> None:
-    """警频状态每次变化写一行，便于事后核对卡片为何出现/消失。"""
+    """警频状态每次变化写一行，便于事后核对卡片为何出现/消失（仅调试日志开启时）。"""
+    if not LOGGING:
+        return
     global POLICE_LOG, _last_police_signature
     rows = card.get('rows') or []
     signature = (card.get('state'), card.get('visual'), card.get('intel'),

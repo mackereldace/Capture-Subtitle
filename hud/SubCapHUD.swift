@@ -133,6 +133,7 @@ final class OverlaySettings {
     var polDY = 0.0
     var editMode = false
     var systemFont = false
+    var debugLog = false        // 调试日志：默认关，用户侧不写任何日志
     var hanFamily = ""          // 中文字体族；空 = 思源黑体
     var latinFamily = ""        // 英文字体族；空 = Roboto Condensed
     var testCard = false
@@ -244,6 +245,7 @@ final class OverlaySettings {
         if let v = root["polDY"] as? Double { polDY = min(4000, max(-4000, v)) }
         if let v = root["editMode"] as? Bool { editMode = v }
         if let v = root["systemFont"] as? Bool { systemFont = v }
+        if let v = root["debugLog"] as? Bool { debugLog = v }
         if let v = root["hanFamily"] as? String { hanFamily = v }
         if let v = root["latinFamily"] as? String { latinFamily = v }
         if let v = root["testCard"] as? Bool { testCard = v }
@@ -274,7 +276,7 @@ final class OverlaySettings {
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
         doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
-        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily
+        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily; doc["debugLog"] = debugLog
         return doc
     }
 
@@ -290,7 +292,7 @@ final class OverlaySettings {
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
         doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
-        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily
+        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily; doc["debugLog"] = debugLog
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.file)
             stamp = (try? FileManager.default.attributesOfItem(atPath: Self.file.path))?[.modificationDate] as? Date
@@ -1381,6 +1383,7 @@ final class SettingsStore: ObservableObject {
     @Published var policeMode = 1 { didSet { apply("policeMode") } }
     @Published var badge = false { didSet { apply("badge") } }
     @Published var systemFont = false { didSet { apply("systemFont") } }
+    @Published var debugLog = false { didSet { apply("debugLog") } }
     @Published var hanFamily = "" { didSet { apply("hanFamily") } }
     @Published var latinFamily = "" { didSet { apply("latinFamily") } }
     @Published var testCard = false { didSet { apply("testCard") } }
@@ -1399,7 +1402,7 @@ final class SettingsStore: ObservableObject {
         police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
         policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
-        hanFamily = s.hanFamily; latinFamily = s.latinFamily
+        hanFamily = s.hanFamily; latinFamily = s.latinFamily; debugLog = s.debugLog
         screenIndex = s.screenIndex
         ready = true
     }
@@ -1416,7 +1419,7 @@ final class SettingsStore: ObservableObject {
         police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
         policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
-        hanFamily = s.hanFamily; latinFamily = s.latinFamily
+        hanFamily = s.hanFamily; latinFamily = s.latinFamily; debugLog = s.debugLog
         screenIndex = s.screenIndex
         Typeface.hanOverride = s.hanFamily          // 撤销/重载后字体也要跟着回滚
         Typeface.latinOverride = s.latinFamily
@@ -1451,6 +1454,12 @@ final class SettingsStore: ObservableObject {
         case "policeMode": s.policeMode = policeMode
         case "badge": s.badge = badge
         case "systemFont": s.systemFont = systemFont
+        case "debugLog":
+            s.debugLog = debugLog
+            if HostRunner.shared.running {          // 宿主侧要重启才换日志落点
+                HostRunner.shared.stop()
+                HostRunner.shared.start { _ in }
+            }
         case "hanFamily": s.hanFamily = hanFamily; Typeface.hanOverride = hanFamily
         case "latinFamily": s.latinFamily = latinFamily; Typeface.latinOverride = latinFamily
         case "testCard": s.testCard = testCard
@@ -1535,6 +1544,7 @@ final class SettingsStore: ObservableObject {
         lyric = true; lyricScale = 1; lyricSide = 0
         police = true; policeScale = 1; policeStyle = 5; badge = false; systemFont = false; testCard = false; screenIndex = -1
         hanFamily = ""; latinFamily = ""; Typeface.hanOverride = ""; Typeface.latinOverride = ""
+        debugLog = false
         enabled = true
         applyAll()
     }
@@ -1777,6 +1787,15 @@ struct SettingsView: View {
                 .controlSize(.small)
             } header: {
                 Text("位置")
+            }
+
+            Section {
+                Toggle("记录调试日志", isOn: $store.debugLog)
+            } header: {
+                Text("调试")
+            } footer: {
+                Text("默认关闭。打开后识别宿主重启，才会在识别库目录旁的配置目录写 host.log / police.log，浮层写 save-debug.log；排完错记得关掉。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -2386,6 +2405,7 @@ enum MicAccess {
 
 /// 调试日志：超过 512 KB 轮转成 .1，别让它无限长
 func appendDebugLog(_ text: String) {
+    guard OverlaySettings.shared.debugLog else { return }   // 用户侧默认不写日志
     let dir = OverlaySettings.support
     let url = dir.appendingPathComponent("save-debug.log")
     let rotated = dir.appendingPathComponent("save-debug.log.1")
@@ -2480,11 +2500,18 @@ final class HostRunner {
         env["GTA6_SUB_BUNDLED"] = "1"
         env["GTA6_SUB_DATA"] = root.path
         env["GTA6_SUB_PARENT_WATCH"] = "1"
+        let logging = OverlaySettings.shared.debugLog
+        env["SUBCAP_LOG"] = logging ? "1" : "0"
         p.environment = env
-        FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            p.standardOutput = handle
-            p.standardError = handle
+        if logging {
+            FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            if let handle = try? FileHandle(forWritingTo: logURL) {
+                p.standardOutput = handle
+                p.standardError = handle
+            }
+        } else {
+            p.standardOutput = FileHandle.nullDevice     // 用户侧不落盘
+            p.standardError = FileHandle.nullDevice
         }
         do { try p.run() } catch {
             startingSince = nil
