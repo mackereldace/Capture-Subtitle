@@ -1026,7 +1026,16 @@ final class HUDView: NSView {
         _ = draw("POLICE · BOLO", x: badge.maxX + 13 * pk, y: box.minY + 43 * pk,
                  width: width * 0.5, attributes: kicker, outline: false)
 
-        let visualText = card.visual == "lost" ? "目视丢失" : (card.visual == "contact" ? "目视接触" : "")
+        // 上游 visual.state 实际取值：lost / regained / visual / reported / suspected
+        let visualText: String
+        switch card.visual {
+        case "lost": visualText = "目视丢失"
+        case "regained": visualText = "目视恢复"
+        case "visual": visualText = "目视接触"
+        case "reported": visualText = "监控目击"
+        case "suspected": visualText = "目击者线索"
+        default: visualText = ""
+        }
         if !visualText.isEmpty {
             var vAttrs = attrs(13 * pk, color: Theme.metaInk.withAlphaComponent(0.85), align: .left, text: visualText)
             vAttrs[.font] = Typeface.font(visualText, size: 13 * pk, system: s.systemFont)

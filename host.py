@@ -617,7 +617,10 @@ def police_card(police: dict) -> dict:
     state = phase.get('state') or ''
     # 与上游 HUD.md 一致：撤回不隐藏，按搜索状态显示
     labels = {'heat': '通缉中', 'wanted': '通缉中', 'heat_unknown': '通缉中',
-              'search': '搜索中', 'clear': '搜索中', 'lost': '失去目标',
+              'pursuit': '追捕中',                 # 上游 heat→wanted 的下一步
+              'search': '搜索中', 'clear': '搜索中',
+              'visual_lost': '失去目标', 'lost': '失去目标',
+              'reported': '已报案', 'responding': '出警中',
               'unknown': '警情未知'}
     if state == 'clear':
         state = 'search'                      # 撤回作为搜索状态显示
