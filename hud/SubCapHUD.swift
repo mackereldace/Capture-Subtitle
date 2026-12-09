@@ -85,6 +85,7 @@ final class OverlaySettings {
     // 分通道
     var police = true
     var policeScale = 1.0
+    var policeMode = 1             // 0=简洁播报（只字幕） 1=详细信息（含情报卡）
     var deviceIndex = -1           // -1 = 交给宿主自己挑；>=0 = 用户指定
     var acceptedNotice = 0          // 首次启动声明确认标记（1=已确认）
     var policeStyle = 0        // 0 战术框 / 1 方格 / 2 清单
@@ -190,6 +191,7 @@ final class OverlaySettings {
         if let v = root["testCard"] as? Bool { testCard = v }
         if let v = root["screenIndex"] as? Int { screenIndex = max(-1, v) }
         if let v = root["police"] as? Bool { police = v }
+        if let v = root["policeMode"] as? Int { policeMode = min(1, max(0, v)) }
         if let v = root["deviceIndex"] as? Int { deviceIndex = v }
         if let v = root["acceptedNotice"] as? Int { acceptedNotice = v }
         if let v = root["policeStyle"] as? Int { policeStyle = min(5, max(0, v)) }
@@ -213,7 +215,7 @@ final class OverlaySettings {
         doc["police"] = police; doc["policeScale"] = policeScale; doc["policeStyle"] = policeStyle
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
-        doc["deviceIndex"] = deviceIndex
+        doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
         return doc
     }
 
@@ -228,7 +230,7 @@ final class OverlaySettings {
         doc["police"] = police; doc["policeScale"] = policeScale; doc["policeStyle"] = policeStyle
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
-        doc["deviceIndex"] = deviceIndex
+        doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.file)
             stamp = (try? FileManager.default.attributesOfItem(atPath: Self.file.path))?[.modificationDate] as? Date
@@ -821,8 +823,9 @@ final class HUDView: NSView {
         // 总开关：情报版之前漏了这个判断，导致「显示警频卡」关掉也照画
         guard s.police else { return }
         // 没有通缉/搜索就不显示警频卡（不需要"已解除"这种蓝色状态）
+        guard s.policeMode == 1 else { return }        // 简洁播报：只保留警频字幕
         let state = data.policeCard.state
-        if state.isEmpty || state == "clear" { return }
+        if state.isEmpty && data.policeCard.rows.isEmpty { return }   // 有事实就显示
         drawPoliceIntel(data, s, rect: rect)
     }
 
@@ -905,6 +908,11 @@ final class HUDView: NSView {
 
         var rows = card.rows
         if rows.isEmpty { rows = data.police.map { PoliceRow(label: "", value: $0, kind: "") } }
+
+        // 事实超过 60 秒没有更新：降亮度而不是删卡（与上游一致）
+        let stale = card.ageSeconds > 60
+        if stale { NSGraphicsContext.current?.cgContext.setAlpha(0.55) }
+        defer { if stale { NSGraphicsContext.current?.cgContext.setAlpha(1.0) } }
 
         let width = rect.width
         let padX = 18 * pk
@@ -1310,6 +1318,7 @@ final class SettingsStore: ObservableObject {
     @Published var police = true { didSet { apply("police") } }
     @Published var policeScale = 1.0 { didSet { apply("policeScale") } }
     @Published var policeStyle = 5 { didSet { apply("policeStyle") } }
+    @Published var policeMode = 1 { didSet { apply("policeMode") } }
     @Published var badge = false { didSet { apply("badge") } }
     @Published var systemFont = false { didSet { apply("systemFont") } }
     @Published var testCard = false { didSet { apply("testCard") } }
@@ -1325,7 +1334,8 @@ final class SettingsStore: ObservableObject {
         backdrop = s.backdrop; opacity = s.opacity
         capDX = s.capDX; capDY = s.capDY; lyrDX = s.lyrDX; lyrDY = s.lyrDY; polDX = s.polDX; polDY = s.polDY
         lyric = s.lyric; lyricScale = s.lyricScale; lyricSide = s.lyricSide
-        police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle; badge = s.badge
+        police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
+        policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
         screenIndex = s.screenIndex
         ready = true
@@ -1340,7 +1350,8 @@ final class SettingsStore: ObservableObject {
         backdrop = s.backdrop; opacity = s.opacity
         capDX = s.capDX; capDY = s.capDY; lyrDX = s.lyrDX; lyrDY = s.lyrDY; polDX = s.polDX; polDY = s.polDY
         lyric = s.lyric; lyricScale = s.lyricScale; lyricSide = s.lyricSide
-        police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle; badge = s.badge
+        police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
+        policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
         screenIndex = s.screenIndex
         ready = true
@@ -1371,6 +1382,7 @@ final class SettingsStore: ObservableObject {
         case "police": s.police = police
         case "policeScale": s.policeScale = policeScale
         case "policeStyle": s.policeStyle = policeStyle
+        case "policeMode": s.policeMode = policeMode
         case "badge": s.badge = badge
         case "systemFont": s.systemFont = systemFont
         case "testCard": s.testCard = testCard
@@ -1516,6 +1528,10 @@ struct SettingsView: View {
 
             Section {
                 Toggle("显示警频卡", isOn: $store.police)
+                Picker("显示模式", selection: $store.policeMode) {
+                    Text("详细信息").tag(1); Text("只显示播报").tag(0)
+                }
+                .pickerStyle(.segmented)
                 slider("缩放", $store.policeScale, 0.6...1.6, "%.2f×", reset: 1.0)
             } header: {
                 Text("警频")

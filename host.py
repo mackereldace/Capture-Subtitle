@@ -393,6 +393,7 @@ class Session:
         line, line_src, upcoming, upcoming_src = music_lines(music)
         police = raw.get('police_status') or {}
         card = police_card(police)
+        log_police(card, police.get('raw') if isinstance(police.get('raw'), dict) else police)
         if card and card.get('state') and card.get('state') != 'clear':
             self._police_card_hold = (card, now + POLICE_CARD_HOLD)
         elif self._police_card_hold and self._police_card_hold[1] > now:
@@ -461,8 +462,39 @@ class Session:
             pass
 
 
+POLICE_LOG = None          # 惰性初始化：<data>/police.log
+POLICE_LOG_MAX = 256 * 1024
+_last_police_signature = None
+
+
+def log_police(card: dict, raw: dict) -> None:
+    """警频状态每次变化写一行，便于事后核对卡片为何出现/消失。"""
+    global POLICE_LOG, _last_police_signature
+    rows = card.get('rows') or []
+    signature = (card.get('state'), card.get('visual'), card.get('intel'),
+                 tuple((r.get('label'), r.get('value')) for r in rows))
+    if signature == _last_police_signature:
+        return
+    _last_police_signature = signature
+    if POLICE_LOG is None:
+        POLICE_LOG = data_root() / 'police.log'
+    try:
+        if POLICE_LOG.exists() and POLICE_LOG.stat().st_size > POLICE_LOG_MAX:
+            POLICE_LOG.unlink()
+        stamp = time.strftime('%H:%M:%S')
+        keys = ','.join(sorted(k for k in raw.keys() if not k.startswith('_'))) if isinstance(raw, dict) else ''
+        line = f'{stamp} state={card.get("state") or "-"} visual={card.get("visual") or "-"} ' \
+               f'intel={card.get("intel")} age={card.get("ageSeconds")} rows={len(rows)} keys=[{keys}]\n'
+        for r in rows:
+            line += f'         · {r.get("label")}: {r.get("value")}\n'
+        with POLICE_LOG.open('a', encoding='utf-8') as fh:
+            fh.write(line)
+    except Exception:
+        pass
+
+
 POLICE_CAPTION_HOLD = 3.5      # 警频字幕最短停留（秒）
-POLICE_CARD_HOLD = 15.0        # 通缉卡在无新事实时的保持时间（秒）
+POLICE_CARD_HOLD = 600.0   # 对齐上游：静默不删卡，只降低亮度        # 通缉卡在无新事实时的保持时间（秒）
 
 SOURCE_LABEL = {'radio': '电台:', 'podcast': '播客:', 'npc': '路人:',
                 'police': '警频:', 'police_unified': '警频:', 'music': ''}
@@ -556,7 +588,13 @@ def police_card(police: dict) -> dict:
         return {}
     phase = raw.get('wantedPhase') if isinstance(raw.get('wantedPhase'), dict) else {}
     state = phase.get('state') or ''
-    state_label = {'heat': '通缉中', 'wanted': '通缉中', 'search': '搜索中', 'clear': '已解除'}.get(state, state)
+    # 与上游 HUD.md 一致：撤回不隐藏，按搜索状态显示
+    labels = {'heat': '通缉中', 'wanted': '通缉中', 'heat_unknown': '通缉中',
+              'search': '搜索中', 'clear': '搜索中', 'lost': '失去目标',
+              'unknown': '警情未知'}
+    if state == 'clear':
+        state = 'search'                      # 撤回作为搜索状态显示
+    state_label = labels.get(state, state)
     visual = raw.get('visual') if isinstance(raw.get('visual'), dict) else {}
     visual_state = str(visual.get('state') or '')
 
@@ -623,6 +661,12 @@ def police_card(police: dict) -> dict:
     age = _police_age(raw)
     if age >= 0:
         slots['time'] = True
+
+    if not state and rows:
+        state = 'police'                 # 有情报但引擎没给阶段
+        state_label = '警频'
+    elif not state:
+        return {}
 
     return {'state': state, 'stateLabel': state_label, 'visual': visual_state,
             'ageSeconds': age, 'intel': {'filled': len(slots), 'total': 9}, 'rows': rows[:6]}
