@@ -131,6 +131,8 @@ SubCap —— macOS 离线声纹字幕浮层（安装包生成器版）
   2. 双击「下载识别库.command」   从上游 Releases 拉识别库并校验 SHA-256
                                 light 约 120 MB / street 约 220 MB / full 约 2.4 GB
   3. 双击「启动.command」        起识别（host.py）+ 开浮层（hud/SubCap.app）
+     首次若提示「无法打开，因为无法验证开发者」：右键 SubCap.app → 打开 → 再点「打开」
+     （包内浮层是 ad-hoc 签名、未公证，系统会拦一次，只需这一次）
   4. 菜单栏字幕图标 → 设置…      先做下面「第一次校准」
 
 三、第一次校准（设置 → 数据）

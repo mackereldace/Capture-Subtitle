@@ -44,7 +44,7 @@ enum Typeface {
         var count = 0
         let files = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        for url in files where ["otf", "ttf"].contains(url.pathExtension.lowercased()) {
+        for url in files where ["otf", "ttf", "ttc"].contains(url.pathExtension.lowercased()) {
             if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { count += 1 }
         }
         refreshNames()
@@ -79,7 +79,7 @@ enum Typeface {
         for dir in directories {
             let files = (try? FileManager.default.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-            names += files.filter { ["otf", "ttf"].contains($0.pathExtension.lowercased()) }
+            names += files.filter { ["otf", "ttf", "ttc"].contains($0.pathExtension.lowercased()) }
                           .map { $0.lastPathComponent }
         }
         return names
@@ -91,11 +91,12 @@ enum Typeface {
 
     static func font(_ text: String, size: CGFloat, medium: Bool = false, italic: Bool = false,
                      system: Bool = false) -> NSFont {
-        if system { return .systemFont(ofSize: size, weight: medium ? .medium : .regular) }
+        // 用户明确选了字体就以他为准；没选才看「使用系统字体」开关
         if hasHan(text), !hanOverride.isEmpty,
            let custom = fontInFamily(hanOverride, size: size) { return custom }
         if !hasHan(text), !latinOverride.isEmpty,
            let custom = fontInFamily(latinOverride, size: size) { return custom }
+        if system { return .systemFont(ofSize: size, weight: medium ? .medium : .regular) }
         let name: String
         if hasHan(text) {
             name = medium ? hanMedium : han
@@ -1417,6 +1418,8 @@ final class SettingsStore: ObservableObject {
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
         hanFamily = s.hanFamily; latinFamily = s.latinFamily
         screenIndex = s.screenIndex
+        Typeface.hanOverride = s.hanFamily          // 撤销/重载后字体也要跟着回滚
+        Typeface.latinOverride = s.latinFamily
         ready = true
     }
 
@@ -1460,13 +1463,7 @@ final class SettingsStore: ObservableObject {
     }
 
     /// 与磁盘内容逐键比较，避免 dirty 标记漏置导致「关窗口不提示」
-    func debugLog(_ text: String) {
-        let url = OverlaySettings.support.appendingPathComponent("save-debug.log")
-        let line = "\(Date().timeIntervalSince1970) \(text)\n"
-        if let h = try? FileHandle(forWritingTo: url) {
-            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-        } else { try? Data(line.utf8).write(to: url) }
-    }
+    func debugLog(_ text: String) { appendDebugLog(text) }
 
     func hasUnsaved() -> Bool {
         let current = OverlaySettings.shared.snapshotDict()
@@ -1511,7 +1508,8 @@ final class SettingsStore: ObservableObject {
         let fields = ["preset","position","scale","autoFit","maxPrimaryLines","strokeScale","lineGap",
                       "backdrop","opacity","capDX","capDY","lyrDX","lyrDY","polDX","polDY",
                       "lyric","lyricScale","lyricSide","police","policeScale","policeStyle",
-                      "badge","systemFont","testCard","screenIndex","enabled"]
+                      "badge","systemFont","testCard","screenIndex","enabled",
+                      "hanFamily","latinFamily"]
         let s = OverlaySettings.shared
         ready = false
         s.preset = preset; s.position = position; s.scale = scale; s.autoFit = autoFit
@@ -1522,6 +1520,8 @@ final class SettingsStore: ObservableObject {
         s.police = police; s.policeScale = policeScale; s.policeStyle = policeStyle; s.badge = badge
         s.systemFont = systemFont; s.testCard = testCard; s.enabled = enabled
         s.screenIndex = screenIndex
+        s.hanFamily = hanFamily; s.latinFamily = latinFamily
+        Typeface.hanOverride = hanFamily; Typeface.latinOverride = latinFamily
         dirty = true
         ready = true
         _ = fields
@@ -1653,7 +1653,6 @@ struct SettingsView: View {
             Section("可读性") {
                 slider("底衬暗带", $store.backdrop, 0...0.6, "%.0f%%", scale: 100, reset: 0)
                 Toggle("左上角状态角标", isOn: $store.badge)
-                Toggle("使用系统字体（思源黑体关闭）", isOn: $store.systemFont)
             }
         }
         .formStyle(.grouped)
@@ -2330,7 +2329,20 @@ final class ProbeBox: @unchecked Sendable { var value: DiskAccess.State = .missi
 extension DiskAccess {
     /// 带超时的探针：系统把授权弹窗压住了（或压根不弹）时 open() 会永久挂起，
     /// 这里 25 秒没结果就按「没权限」处理，保证界面一定会给出提示。
+    static private let probeLock = NSLock()
+    static private var probeBusy = false
+
     static func probeWithTimeout(_ url: URL, seconds: Double = 25) -> State {
+        probeLock.lock()
+        if probeBusy {                       // 已经有一个探针挂在系统窗口上：不再叠一个线程
+            probeLock.unlock()
+            return .denied
+        }
+        probeBusy = true
+        probeLock.unlock()
+        defer {
+            probeLock.lock(); probeBusy = false; probeLock.unlock()
+        }
         let gate = DispatchSemaphore(value: 0)
         let box = ProbeBox()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -2372,16 +2384,26 @@ enum MicAccess {
     }
 }
 
-/// 全局调试日志：宿主启动链路（AppDelegate 与 HostRunner 都要写）
-func subcapLog(_ text: String) {
-    let url = OverlaySettings.support.appendingPathComponent("save-debug.log")
+/// 调试日志：超过 512 KB 轮转成 .1，别让它无限长
+func appendDebugLog(_ text: String) {
+    let dir = OverlaySettings.support
+    let url = dir.appendingPathComponent("save-debug.log")
+    let rotated = dir.appendingPathComponent("save-debug.log.1")
     let line = "\(Date().timeIntervalSince1970) \(text)\n"
+    let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
+    if size > 512 * 1024 {
+        try? FileManager.default.removeItem(at: rotated)
+        try? FileManager.default.moveItem(at: url, to: rotated)
+    }
     if let handle = try? FileHandle(forWritingTo: url) {
         handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
     } else {
         try? Data(line.utf8).write(to: url)
     }
 }
+
+/// 全局调试日志：宿主启动链路（AppDelegate 与 HostRunner 都要写）
+func subcapLog(_ text: String) { appendDebugLog(text) }
 
 // MARK: - 内嵌宿主进程（打包成 app 时用）
 
@@ -2392,6 +2414,9 @@ final class HostRunner {
     var onStateChange: (() -> Void)?
     /// 识别库因系统授权读不了时回调（否则表现是「没字幕也没人告诉你」）
     var onAccessBlocked: ((String) -> Void)?
+    /// 探针发现库里没有 resources.json —— 该引导下载，而不是报权限错
+    var onLibraryMissing: (() -> Void)?
+    private var retriedPortConflict = false
 
     var running: Bool { process?.isRunning ?? false }
     /// 刚 spawn、还没确认就绪的窗口期（避免重试和手动点击互相踩）
@@ -2429,6 +2454,13 @@ final class HostRunner {
                     completion?(nil)
                     return
                 }
+                if access == .missing {
+                    self.startingSince = nil
+                    self.onStateChange?()
+                    self.onLibraryMissing?()
+                    completion?(nil)
+                    return
+                }
                 self.spawn(exe: exe, root: root, resources: resources, completion: completion)
             }
         }
@@ -2461,6 +2493,7 @@ final class HostRunner {
             return
         }
         subcapLog("host.spawn ok pid=\(p.processIdentifier)")
+        retriedPortConflict = false
         process = p
         startingSince = Date()
         onStateChange?()
@@ -2469,10 +2502,20 @@ final class HostRunner {
             guard let self else { return }
             if self.process?.isRunning != true {
                 let blocked = DiskAccess.hostLogShowsPermissionError
+                let portBusy = DiskAccess.hostLogTail().contains("Address already in use")
                 self.startingSince = nil; self.process = nil
                 self.onStateChange?()
                 if blocked {
                     self.onAccessBlocked?("宿主进程启动即退：host.log 里是 Operation not permitted。")
+                } else if portBusy {
+                    // 上一个宿主还没退干净：等一下自动重来一次，别让用户面对「没字幕也没提示」
+                    subcapLog("host.port 8766 被占用，准备重试")
+                    if !self.retriedPortConflict {
+                        self.retriedPortConflict = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                            self?.start { _ in }
+                        }
+                    }
                 }
             }
         }
@@ -2617,10 +2660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if OverlaySettings.shared.acceptedNotice < 1 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.showNotice(markSeen: true)
-                self?.checkLibrariesAtLaunch()
             }
-        } else {
-            checkLibrariesAtLaunch()
         }
 
         // 启动阶段不 fork：GUI 进程在 launch 回调里 fork 会和窗口服务器互相等死
@@ -2639,6 +2679,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.store.debugLog("host blocked: \(detail)")
                 self?.makeStatusItem()
             }
+        }
+        HostRunner.shared.onLibraryMissing = { [weak self] in
+            DispatchQueue.main.async { self?.promptDownloadLibraries() }
         }
         // 调试用：SUBCAP_OPEN_SETTINGS=1 直接停在设置的数据页
         if ENV["SUBCAP_OPEN_SETTINGS"] == "1" {
@@ -2775,26 +2818,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // MARK: 首次启动：没有识别库就引导下载
-
-    private func checkLibrariesAtLaunch() {
-        let manifest = OverlaySettings.dataRoot.appendingPathComponent("GameSub/resources.json")
-        // 探针放到后台：系统弹授权框时 open() 会挂住，不能让它卡住启动主线程
-        DispatchQueue.global(qos: .userInitiated).async {
-            let state = DiskAccess.probeWithTimeout(manifest)
-            DispatchQueue.main.async {
-                DiskAccess.lastKnownDenied = (state == .denied)
-                switch state {
-                case .denied:
-                    self.store.debugLog("launch probe denied: \(manifest.path)")
-                    self.makeStatusItem()
-                case .missing:
-                    self.promptDownloadLibraries()
-                case .ok:
-                    break
-                }
-            }
-        }
-    }
 
     private func promptDownloadLibraries() {
         NSApp.activate(ignoringOtherApps: true)
