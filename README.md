@@ -80,4 +80,4 @@ open hud/build/SubCap.app                              # 开浮层
 - 不绕过 DRM、不修改主机与游戏进程
 - 与 Rockstar Games、Take-Two Interactive 无关联
 
-完整说明见 [项目声明](DECLARATION.md)，开发约定见 [项目纪律](PROJECT_RULES.md)。
+完整说明见 [项目声明](DECLARATION.md)。

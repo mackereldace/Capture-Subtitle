@@ -41,3 +41,6 @@ vendor/**/__pycache__/
 
 # CI 临时虚拟环境
 .venv-ci/
+
+# 内部纪律文件（不公开）
+PROJECT_RULES.md
