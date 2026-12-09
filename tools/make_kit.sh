@@ -78,7 +78,7 @@ printf "numpy>=1.26\nscipy>=1.16\nsoundfile>=0.13\nsounddevice>=0.5\nsrt>=3.5\nw
 # 5) 脚本
 cat > "$KIT/安装.command" <<'EOS'
 #!/bin/bash
-# 首次使用：离线装依赖（不联网）
+# 首次使用：装 Python 依赖（需要联网，pip 走 PyPI）
 set -e
 cd "$(dirname "$0")"
 PY="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
@@ -113,33 +113,48 @@ mkdir -p logs
 nohup ./venv/bin/python host.py --port 8766 > logs/host.log 2>&1 &
 sleep 3
 open hud/SubCap.app
-echo "已启动：浮层在菜单栏「字」；日志 logs/host.log"
+echo "已启动：浮层在菜单栏（字幕图标）；日志 logs/host.log"
 read -n 1 -s -r -p "按任意键关闭本窗口（识别继续跑）…"
 EOS
 chmod +x "$KIT/启动.command"
 
 cat > "$KIT/README.txt" <<'EOT'
-GTA6 本地化字幕（macOS）
+SubCap —— macOS 离线声纹字幕浮层（安装包生成器版）
 
 一、需要
-  · macOS 13+；Homebrew Python 3.11+  →  brew install python@3.13
-  · HDMI 采集卡（或任何 macOS 认得的音频输入）
+  · macOS 13+，Apple Silicon（包内浮层是 arm64 构建；Intel 需自行编译）
+  · 联网装 Python 依赖：Homebrew Python 3.11+  →  brew install python@3.13
+  · HDMI 采集卡（或任何 macOS 认得的音频输入设备）
 
 二、四步
-  1. 双击「安装.command」        装依赖（离线，从包里的 wheels 装）
-  2. 双击「下载识别库.command」   从 GitHub 拉识别库（电台+歌曲约 110 MB）
-  3. 双击「启动.command」        起识别 + 开浮层
-  4. 菜单栏「字」→ 设置…         调位置/字号/歌词
+  1. 双击「安装.command」        pip 装依赖（需要对 PyPI 联网，约 1 分钟）
+  2. 双击「下载识别库.command」   从上游 Releases 拉识别库并校验 SHA-256
+                                light 约 120 MB / street 约 220 MB / full 约 2.4 GB
+  3. 双击「启动.command」        起识别（host.py）+ 开浮层（hud/SubCap.app）
+  4. 菜单栏字幕图标 → 设置…      先做下面「第一次校准」
 
-三、第一次校准
-  ./venv/bin/python host.py --list-devices      看采集卡编号
-  ./venv/bin/python host.py --device 2          看电平是否 -40 ~ -10 dB
+三、第一次校准（设置 → 数据）
+  · 采集设备：选你的采集卡，不要选麦克风
+  · 获取权限：麦克风、识别库两个「获取权限」各点一次（系统会弹授权窗）
+  · 字体：本包不含思源黑体（OFL 授权，体积 16 MB，由下载器/手动导入）
+          「导入字体…」可一次选多个 .otf/.ttf；也可在「中文字体 / 英文字体」里
+          直接指定系统里已装的字体
+  · 点底栏「保存」才落盘
+
+四、命令行校准（可选）
+  ./venv/bin/python host.py --list-devices     看采集卡编号
+  ./venv/bin/python host.py --device 2         看电平是否 -40 ~ -10 dB
   游戏内：对白音量 10、其余 5；主机声音输出 Linear PCM
 
-四、库从哪来
+五、库从哪来
   全部来自开源项目 liusihang/Veyra-LocalizationPlus 的 Releases，
   下载器按发布页公示的 SHA-256 逐个校验，不一致就中止。
   想加路人/警频：重新跑「下载识别库.command」并加参数 --profile street / full
+
+六、许可
+  SubCap 本体 GPL-3.0；识别层与识别库来自上游（同样 GPL-3.0）。
+  不含游戏本体、游戏音频或破解内容；不绕过 DRM、不修改主机。
+  思源黑体（Source Han Sans）为 Adobe 版权字体，SIL OFL 1.1 授权。
 EOT
 
 echo "== 压缩 =="

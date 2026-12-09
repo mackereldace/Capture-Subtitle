@@ -4,10 +4,14 @@
 // 我们只负责：把文本按自己的「弹幕类型」映射进来（兼容直播），以及这层独立浮层的窗口与设置（兼容采集卡）。
 import Cocoa
 import CoreText
+import AVFoundation
 import SwiftUI
 
-let PORTS = (CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "8766")
-    .split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+let PORT_ARG = CommandLine.arguments.dropFirst().first {
+    !$0.hasPrefix("-") && $0.allSatisfy { $0.isNumber || $0 == "," }
+} ?? "8766"
+let PORTS = PORT_ARG.split(separator: ",")
+    .map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 let STATES = PORTS.map { URL(string: "http://127.0.0.1:\($0)/state")! }
 let ENV = ProcessInfo.processInfo.environment
 let DBG = ENV["DEBUG"] == "1"
@@ -21,19 +25,64 @@ enum Typeface {
     static private(set) var latinItalic = "Helvetica Neue"
     static private(set) var latinMedium = "Helvetica Neue"
     static private(set) var loaded = false
+    /// 用户在设置里指定的字体族；空串 = 自动（思源黑体 / Roboto Condensed）
+    static var hanOverride = ""
+    static var latinOverride = ""
 
-    static func register(folder: URL) {
-        for name in ["SourceHanSansSC-Regular.otf", "SourceHanSansSC-Medium.otf",
-                     "RobotoCondensed-Regular.ttf", "RobotoCondensed-Italic.ttf", "RobotoCondensed-Medium.ttf"] {
-            let url = folder.appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    static func fontInFamily(_ family: String, size: CGFloat) -> NSFont? {
+        if let f = NSFont(name: family, size: size) { return f }
+        if let members = NSFontManager.shared.availableMembers(ofFontFamily: family),
+           let ps = members.first?[0] as? String {
+            return NSFont(name: ps, size: size)
         }
+        return nil
+    }
+
+    /// 注册目录里所有 .otf/.ttf（不再写死文件名），返回本次注册成功的个数
+    @discardableResult
+    static func register(folder: URL) -> Int {
+        var count = 0
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for url in files where ["otf", "ttf"].contains(url.pathExtension.lowercased()) {
+            if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { count += 1 }
+        }
+        refreshNames()
+        return count
+    }
+
+    static func refreshNames() {
         if NSFont(name: "SourceHanSansSC-Regular", size: 12) != nil { han = "SourceHanSansSC-Regular"; loaded = true }
         if NSFont(name: "SourceHanSansSC-Medium", size: 12) != nil { hanMedium = "SourceHanSansSC-Medium" }
         if NSFont(name: "RobotoCondensed-Regular", size: 12) != nil { latin = "RobotoCondensed-Regular" }
         if NSFont(name: "RobotoCondensed-Italic", size: 12) != nil { latinItalic = "RobotoCondensed-Italic" }
         if NSFont(name: "RobotoCondensed-Medium", size: 12) != nil { latinMedium = "RobotoCondensed-Medium" }
+    }
+
+    /// 包里自带一份、识别库目录里还能再补：两处都注册
+    static var directories: [URL] {
+        var dirs: [URL] = []
+        if let res = Bundle.main.resourceURL { dirs.append(res.appendingPathComponent("fonts")) }
+        dirs.append(OverlaySettings.dataRoot.appendingPathComponent("fonts"))
+        return dirs
+    }
+
+    @discardableResult
+    static func registerAll() -> Int {
+        var total = 0
+        for dir in directories { total += register(folder: dir) }
+        return total
+    }
+
+    static func fontFiles() -> [String] {
+        var names: [String] = []
+        for dir in directories {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            names += files.filter { ["otf", "ttf"].contains($0.pathExtension.lowercased()) }
+                          .map { $0.lastPathComponent }
+        }
+        return names
     }
 
     static func hasHan(_ text: String) -> Bool {
@@ -43,6 +92,10 @@ enum Typeface {
     static func font(_ text: String, size: CGFloat, medium: Bool = false, italic: Bool = false,
                      system: Bool = false) -> NSFont {
         if system { return .systemFont(ofSize: size, weight: medium ? .medium : .regular) }
+        if hasHan(text), !hanOverride.isEmpty,
+           let custom = fontInFamily(hanOverride, size: size) { return custom }
+        if !hasHan(text), !latinOverride.isEmpty,
+           let custom = fontInFamily(latinOverride, size: size) { return custom }
         let name: String
         if hasHan(text) {
             name = medium ? hanMedium : han
@@ -79,6 +132,8 @@ final class OverlaySettings {
     var polDY = 0.0
     var editMode = false
     var systemFont = false
+    var hanFamily = ""          // 中文字体族；空 = 思源黑体
+    var latinFamily = ""        // 英文字体族；空 = Roboto Condensed
     var testCard = false
     var screenIndex = -1        // -1 = 所有屏幕，其余为 NSScreen.screens 下标
 
@@ -188,6 +243,8 @@ final class OverlaySettings {
         if let v = root["polDY"] as? Double { polDY = min(4000, max(-4000, v)) }
         if let v = root["editMode"] as? Bool { editMode = v }
         if let v = root["systemFont"] as? Bool { systemFont = v }
+        if let v = root["hanFamily"] as? String { hanFamily = v }
+        if let v = root["latinFamily"] as? String { latinFamily = v }
         if let v = root["testCard"] as? Bool { testCard = v }
         if let v = root["screenIndex"] as? Int { screenIndex = max(-1, v) }
         if let v = root["police"] as? Bool { police = v }
@@ -216,6 +273,7 @@ final class OverlaySettings {
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
         doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
+        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily
         return doc
     }
 
@@ -231,6 +289,7 @@ final class OverlaySettings {
         doc["lyric"] = lyric; doc["lyricScale"] = lyricScale; doc["lyricSide"] = lyricSide
         doc["enabled"] = enabled; doc["acceptedNotice"] = acceptedNotice
         doc["deviceIndex"] = deviceIndex; doc["policeMode"] = policeMode
+        doc["hanFamily"] = hanFamily; doc["latinFamily"] = latinFamily
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.file)
             stamp = (try? FileManager.default.attributesOfItem(atPath: Self.file.path))?[.modificationDate] as? Date
@@ -1321,6 +1380,8 @@ final class SettingsStore: ObservableObject {
     @Published var policeMode = 1 { didSet { apply("policeMode") } }
     @Published var badge = false { didSet { apply("badge") } }
     @Published var systemFont = false { didSet { apply("systemFont") } }
+    @Published var hanFamily = "" { didSet { apply("hanFamily") } }
+    @Published var latinFamily = "" { didSet { apply("latinFamily") } }
     @Published var testCard = false { didSet { apply("testCard") } }
     @Published var screenIndex = -1 { didSet { apply("screenIndex") } }
     @Published var enabled = true { didSet { apply("enabled") } }
@@ -1337,6 +1398,7 @@ final class SettingsStore: ObservableObject {
         police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
         policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
+        hanFamily = s.hanFamily; latinFamily = s.latinFamily
         screenIndex = s.screenIndex
         ready = true
     }
@@ -1353,6 +1415,7 @@ final class SettingsStore: ObservableObject {
         police = s.police; policeScale = s.policeScale; policeStyle = s.policeStyle
         policeMode = s.policeMode; badge = s.badge
         systemFont = s.systemFont; testCard = s.testCard; enabled = s.enabled
+        hanFamily = s.hanFamily; latinFamily = s.latinFamily
         screenIndex = s.screenIndex
         ready = true
     }
@@ -1385,6 +1448,8 @@ final class SettingsStore: ObservableObject {
         case "policeMode": s.policeMode = policeMode
         case "badge": s.badge = badge
         case "systemFont": s.systemFont = systemFont
+        case "hanFamily": s.hanFamily = hanFamily; Typeface.hanOverride = hanFamily
+        case "latinFamily": s.latinFamily = latinFamily; Typeface.latinOverride = latinFamily
         case "testCard": s.testCard = testCard
         case "screenIndex": s.screenIndex = screenIndex
         case "enabled": s.enabled = enabled
@@ -1469,6 +1534,7 @@ final class SettingsStore: ObservableObject {
         capDX = 0; capDY = 0; lyrDX = 0; lyrDY = 0; polDX = 0; polDY = 0
         lyric = true; lyricScale = 1; lyricSide = 0
         police = true; policeScale = 1; policeStyle = 5; badge = false; systemFont = false; testCard = false; screenIndex = -1
+        hanFamily = ""; latinFamily = ""; Typeface.hanOverride = ""; Typeface.latinOverride = ""
         enabled = true
         applyAll()
     }
@@ -1476,14 +1542,15 @@ final class SettingsStore: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
+    @State private var selectedTab = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            TabView {
-            captionTab.tabItem { Label("字幕", systemImage: "textformat") }
-            lyricPoliceTab.tabItem { Label("歌词/警频", systemImage: "music.note.list") }
-            dataTab.tabItem { Label("数据", systemImage: "externaldrive") }
-            layoutTab.tabItem { Label("布局", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
+            TabView(selection: $selectedTab) {
+            captionTab.tabItem { Label("字幕", systemImage: "textformat") }.tag(0)
+            lyricPoliceTab.tabItem { Label("歌词/警频", systemImage: "music.note.list") }.tag(1)
+            dataTab.tabItem { Label("数据", systemImage: "externaldrive") }.tag(2)
+            layoutTab.tabItem { Label("布局", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }.tag(3)
             }
 
             Divider()
@@ -1510,6 +1577,10 @@ struct SettingsView: View {
             .background(.regularMaterial)
         }
         .frame(width: 560, height: 640)
+        .onReceive(NotificationCenter.default.publisher(for: .openDataTab)) { _ in
+            selectedTab = 2
+        }
+
     }
 
     // 合并后的歌词 · 警频
@@ -1616,6 +1687,12 @@ struct SettingsView: View {
     @State private var devices: [HostRunner.DeviceEntry] = []
     @State private var deviceStatus = ""
     @State private var justChecked = false
+    @State private var accessDenied = DiskAccess.lastKnownDenied
+    @State private var accessChecking = false
+    @State private var accessChecked = DiskAccess.lastProbeFinished
+    @State private var fontFamilies: [String] = NSFontManager.shared.availableFontFamilies.sorted()
+    @State private var micGranted = MicAccess.granted
+    @State private var micChecking = false
 
     private var dataTab: some View {
         Form {
@@ -1639,11 +1716,18 @@ struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 240, alignment: .trailing)
                 }
+                LabeledContent("麦克风权限") {
+                    Text(micGranted ? "已授权" : MicAccess.label)
+                        .font(.system(size: 11))
+                        .foregroundStyle(micGranted ? Color.secondary : Color.orange)
+                }
                 HStack(spacing: 8) {
                     Button("刷新设备列表") { refreshDevices() }
                         .controlSize(.small)
+                    Button(micChecking ? "等待授权…" : "获取权限") { requestMicAccess() }
+                        .controlSize(.small)
+                        .disabled(micChecking)
                     Spacer()
-                    Text(deviceStatus).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("音频输入")
@@ -1675,20 +1759,52 @@ struct SettingsView: View {
                     .animation(.easeInOut(duration: 0.2), value: checking)
                     .animation(.easeInOut(duration: 0.2), value: justChecked)
                 }
+                LabeledContent("识别库权限") {
+                    Text(accessChecking ? "正在等系统授权…"
+                         : (!accessChecked ? "未检查 · 点下面「获取权限」"
+                            : (accessDenied ? "未授权 · 读不了识别库" : "可以读取")))
+                        .font(.system(size: 11))
+                        .foregroundStyle(accessDenied ? Color.orange : Color.secondary)
+                }
                 HStack(spacing: 8) {
                     Button("选择…") { self.chooseDataRoot() }
                     Button("打开目录") { NSWorkspace.shared.open(URL(fileURLWithPath: self.dataRootPath)) }
                     Button(checking ? "检查中…" : "重新检查") { self.runCheck() }
                         .disabled(checking)
+                    Button(accessChecking ? "等待授权…" : "获取权限") { attemptPermission() }
+                        .disabled(accessChecking)
                     Spacer()
                 }
                 .controlSize(.small)
             } header: {
                 Text("位置")
-            } footer: {
-                Text("可以指到外置盘（例如 /Volumes/外置盘/SubCap）；换位置后自动重启识别。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+
+            Section {
+                LabeledContent("导入字体") {
+                    Button("导入字体…") { importFonts() }
+                        .controlSize(.small)
+                }
+                LabeledContent("中文字体") {
+                    Picker("", selection: $store.hanFamily) {
+                        Text("自动（思源黑体）").tag("")
+                        ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240, alignment: .trailing)
+                }
+                LabeledContent("英文字体") {
+                    Picker("", selection: $store.latinFamily) {
+                        Text("自动（Roboto Condensed）").tag("")
+                        ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240, alignment: .trailing)
+                }
+            } header: {
+                Text("字体")
+            }
+
             Section {
                 ForEach([("light", "电台 + 歌曲", "约 120 MB"),
                          ("street", "加街头路人", "约 220 MB"),
@@ -1721,9 +1837,94 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
         }
         .formStyle(.grouped)
-        .onAppear { self.refreshLibrary(); self.refreshDevices() }
+        .onAppear {
+            self.refreshLibrary(); self.refreshDevices()
+            accessDenied = DiskAccess.lastKnownDenied
+            accessChecked = DiskAccess.lastProbeFinished
+            fontFamilies = NSFontManager.shared.availableFontFamilies.sorted()
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            micGranted = MicAccess.granted
+            guard !accessChecking else { return }
+            accessDenied = DiskAccess.lastKnownDenied
+            accessChecked = DiskAccess.lastProbeFinished
+        }
+    }
+
+    /// 点一下就把系统授权窗口叫出来：open() 会挂住等用户点「允许」，
+    /// 所以必须离开主线程，并给一个超时兜底（系统不弹窗时也能给出结论）。
+    private func attemptPermission() {
+        guard !accessChecking else { return }
+        accessChecking = true
+        let manifest = URL(fileURLWithPath: dataRootPath).appendingPathComponent("GameSub/resources.json")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let state = DiskAccess.probeWithTimeout(manifest, seconds: 40)
+            DispatchQueue.main.async {
+                accessChecking = false
+                accessChecked = true
+                switch state {
+                case .ok:
+                    accessDenied = false
+                    DiskAccess.lastKnownDenied = false
+                    HostRunner.shared.stop()
+                    HostRunner.shared.start { _ in }
+                case .denied:
+                    accessDenied = true
+                    DiskAccess.lastKnownDenied = true
+                    DiskAccess.openPrivacySettings()
+                case .missing:
+                    accessDenied = false
+                }
+            }
+        }
+    }
+
+    private func importFonts() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedFileTypes = ["otf", "ttf", "ttc"]
+        panel.prompt = "导入"
+        panel.message = "选择字体文件（.otf / .ttf），会复制到识别库目录的 fonts/ 下"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        let dest = URL(fileURLWithPath: dataRootPath).appendingPathComponent("fonts")
+        do {
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "fonts 目录建不了"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return
+        }
+        var copied = 0
+        var failed: [String] = []
+        for url in panel.urls {
+            let target = dest.appendingPathComponent(url.lastPathComponent)
+            do {
+                if FileManager.default.fileExists(atPath: target.path) {
+                    try FileManager.default.removeItem(at: target)
+                }
+                try FileManager.default.copyItem(at: url, to: target)
+                copied += 1
+            } catch {
+                failed.append(url.lastPathComponent)
+            }
+        }
+        Typeface.registerAll()
+        fontFamilies = NSFontManager.shared.availableFontFamilies.sorted()
+        Redraw.fire()
+        if !failed.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "有 \(failed.count) 个文件没导入成功"
+            alert.informativeText = failed.joined(separator: "、")
+            alert.runModal()
+        }
     }
 
     private func chooseDataRoot() {
@@ -1736,6 +1937,7 @@ struct SettingsView: View {
         if panel.runModal() == .OK, let url = panel.url {
             OverlaySettings.setDataRoot(url)
             dataRootPath = url.path
+            accessDenied = DiskAccess.lastKnownDenied
             HostRunner.shared.stop()
             HostRunner.shared.start { _ in }
             refreshLibrary()
@@ -1763,6 +1965,22 @@ struct SettingsView: View {
                     }
                 }
                 RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+    }
+
+    /// 麦克风权限：已经丢了就点回来；采集卡走的就是这条授权
+    private func requestMicAccess() {
+        guard !micChecking else { return }
+        micChecking = true
+        MicAccess.request { ok in
+            micChecking = false
+            micGranted = ok
+            if ok {
+                HostRunner.shared.stop()
+                HostRunner.shared.start { _ in }
+            } else {
+                MicAccess.openSettings()
             }
         }
     }
@@ -2051,6 +2269,118 @@ final class EditHandleView: NSView {
 
 extension Notification.Name {
     static let enterEditMode = Notification.Name("SubCap.enterEditMode")
+    static let openDataTab = Notification.Name("SubCap.openDataTab")
+}
+
+// MARK: - 识别库可读性（库在非启动卷上时，没授权会静默 EPERM）
+
+enum DiskAccess {
+    enum State: Equatable { case ok, denied, missing }
+
+    /// 必须真的 open(2) 一次：fileExists 对 TCC 拦截和父目录无执行权限都返回 false，
+    /// 那样会把「没权限」误判成「没装库」。
+    static func probe(_ url: URL) -> State {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            _ = try handle.read(upToCount: 16)
+            try? handle.close()
+            return .ok
+        } catch let error as NSError {
+            if error.domain == NSPOSIXErrorDomain, error.code == 2 || error.code == 20 { return .missing }
+            if error.domain == NSCocoaErrorDomain, error.code == 4 || error.code == 260 { return .missing }
+            // 13=EACCES，1=EPERM；FileHandle 会把二者包成 Cocoa 257（读）或 513（写）—都要按「没权限」处理，
+            // 否则界面会把权限问题说成「还没装识别库」，把用户引去下 2.4 GB。
+            if error.domain == NSPOSIXErrorDomain, error.code == 1 || error.code == 13 { return .denied }
+            if error.domain == NSCocoaErrorDomain, error.code == 257 || error.code == 513 { return .denied }
+            return .denied
+        }
+    }
+
+    static var libraryURL: URL {
+        OverlaySettings.dataRoot.appendingPathComponent("GameSub/resources.json")
+    }
+
+    static var libraryDenied: Bool { probe(libraryURL) == .denied }
+
+    /// 界面只读这个缓存：open() 在等系统弹窗时会挂住，不能放进 SwiftUI 的 body / 菜单构造
+    static var lastKnownDenied = false
+    static var lastProbeFinished = false
+
+    /// 宿主崩溃时把原因写进了 host.log，读尾巴判断是不是权限问题
+    static func hostLogTail(_ bytes: Int = 4000) -> String {
+        let url = OverlaySettings.support.appendingPathComponent("host.log")
+        guard let data = try? Data(contentsOf: url) else { return "" }
+        return String(decoding: data.suffix(bytes), as: UTF8.self)
+    }
+
+    static var hostLogShowsPermissionError: Bool {
+        let tail = hostLogTail()
+        return tail.contains("Operation not permitted") || tail.contains("PermissionError")
+    }
+
+    static func openPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+final class ProbeBox: @unchecked Sendable { var value: DiskAccess.State = .missing }
+
+extension DiskAccess {
+    /// 带超时的探针：系统把授权弹窗压住了（或压根不弹）时 open() 会永久挂起，
+    /// 这里 25 秒没结果就按「没权限」处理，保证界面一定会给出提示。
+    static func probeWithTimeout(_ url: URL, seconds: Double = 25) -> State {
+        let gate = DispatchSemaphore(value: 0)
+        let box = ProbeBox()
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.value = probe(url)
+            gate.signal()
+        }
+        let state: State = gate.wait(timeout: .now() + seconds) == .timedOut ? .denied : box.value
+        lastProbeFinished = true
+        lastKnownDenied = (state == .denied)
+        return state
+    }
+}
+
+/// 麦克风（采集卡走的就是这条权限）——被系统回收时宿主会一直 -100 dB
+enum MicAccess {
+    static var granted: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+
+    static var label: String {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return "已授权"
+        case .denied: return "被拒绝"
+        case .restricted: return "受系统限制"
+        case .notDetermined: return "未决定 · 点「获取权限」"
+        @unknown default: return "未知"
+        }
+    }
+
+    /// 已经授权时直接返回 true；未决定才会弹系统窗口
+    static func request(_ done: @escaping (Bool) -> Void) {
+        AVCaptureDevice.requestAccess(for: .audio) { ok in
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+/// 全局调试日志：宿主启动链路（AppDelegate 与 HostRunner 都要写）
+func subcapLog(_ text: String) {
+    let url = OverlaySettings.support.appendingPathComponent("save-debug.log")
+    let line = "\(Date().timeIntervalSince1970) \(text)\n"
+    if let handle = try? FileHandle(forWritingTo: url) {
+        handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
+    } else {
+        try? Data(line.utf8).write(to: url)
+    }
 }
 
 // MARK: - 内嵌宿主进程（打包成 app 时用）
@@ -2060,6 +2390,8 @@ final class HostRunner {
     private var process: Process?
     private var startingSince: Date?
     var onStateChange: (() -> Void)?
+    /// 识别库因系统授权读不了时回调（否则表现是「没字幕也没人告诉你」）
+    var onAccessBlocked: ((String) -> Void)?
 
     var running: Bool { process?.isRunning ?? false }
     /// 刚 spawn、还没确认就绪的窗口期（避免重试和手动点击互相踩）
@@ -2078,10 +2410,31 @@ final class HostRunner {
     var available: Bool { executable != nil }
 
     func start(completion: ((String?) -> Void)? = nil) {
-        guard let exe = executable else { completion?("这个包里没有内嵌识别宿主"); return }
-        if running { completion?(nil); return }
+        guard let exe = executable else {
+            subcapLog("host.start: 没有内嵌宿主"); completion?("这个包里没有内嵌识别宿主"); return }
+        if running { subcapLog("host.start: 已在运行"); completion?(nil); return }
         let root = OverlaySettings.dataRoot
         let resources = root.appendingPathComponent("GameSub/resources.json")
+        // 探针必须离开主线程：系统没授权时 open() 会一直挂着等弹窗，主线程得留着画菜单
+        startingSince = Date()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let access = DiskAccess.probeWithTimeout(resources)
+            DispatchQueue.main.async {
+                subcapLog("host.start: probe=\(access) root=\(root.path)")
+                DiskAccess.lastKnownDenied = (access == .denied)
+                if access == .denied {
+                    self.startingSince = nil
+                    self.onStateChange?()
+                    self.onAccessBlocked?("读取 \(resources.path) 被系统拒绝（Operation not permitted）。")
+                    completion?(nil)
+                    return
+                }
+                self.spawn(exe: exe, root: root, resources: resources, completion: completion)
+            }
+        }
+    }
+
+    private func spawn(exe: URL, root: URL, resources: URL, completion: ((String?) -> Void)?) {
         // 日志写在本地配置目录，不碰外置盘
         let logURL = OverlaySettings.support.appendingPathComponent("host.log")
 
@@ -2103,9 +2456,11 @@ final class HostRunner {
         }
         do { try p.run() } catch {
             startingSince = nil
+            subcapLog("host.spawn 失败：\(error.localizedDescription)")
             completion?("启动失败：\(error.localizedDescription)")
             return
         }
+        subcapLog("host.spawn ok pid=\(p.processIdentifier)")
         process = p
         startingSince = Date()
         onStateChange?()
@@ -2113,8 +2468,12 @@ final class HostRunner {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             guard let self else { return }
             if self.process?.isRunning != true {
+                let blocked = DiskAccess.hostLogShowsPermissionError
                 self.startingSince = nil; self.process = nil
                 self.onStateChange?()
+                if blocked {
+                    self.onAccessBlocked?("宿主进程启动即退：host.log 里是 Operation not permitted。")
+                }
             }
         }
         completion?(nil)
@@ -2232,9 +2591,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // 只对这个 app 生效：滚动条按需出现，不常驻
         UserDefaults.standard.set("Automatic", forKey: "AppleShowScrollBars")
-        Typeface.register(folder: OverlaySettings.fonts)
+        let registered = Typeface.registerAll()
+        subcapLog("fonts: registered=\(registered) loaded=\(Typeface.loaded) files=\(Typeface.fontFiles())")
         let s = OverlaySettings.shared
         s.load(force: true)
+        Typeface.hanOverride = s.hanFamily              // 读盘之后才能拿到用户选的字体族
+        Typeface.latinOverride = s.latinFamily
+        subcapLog("font.resolve han=\(Typeface.font("中文字幕", size: 12).fontName) "
+                  + "latin=\(Typeface.font("Subtitle", size: 12).fontName) "
+                  + "override=\(Typeface.hanOverride.isEmpty ? "auto" : Typeface.hanOverride)/"
+                  + "\(Typeface.latinOverride.isEmpty ? "auto" : Typeface.latinOverride)")
         if s.editMode {                       // 上次异常退出残留：开机不该直接进调整模式
             s.editMode = false
             s.save()
@@ -2260,12 +2626,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 启动阶段不 fork：GUI 进程在 launch 回调里 fork 会和窗口服务器互相等死
         if HostRunner.shared.available {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                subcapLog("autostart: available=\(HostRunner.shared.available) running=\(HostRunner.shared.running)")
                 guard !HostRunner.shared.running else { return }
                 HostRunner.shared.start { message in
+                    if let message { subcapLog("autostart: 失败 \(message)") }
                 }
             }
         }
         HostRunner.shared.onStateChange = { [weak self] in self?.makeStatusItem() }
+        HostRunner.shared.onAccessBlocked = { [weak self] detail in
+            DispatchQueue.main.async {
+                self?.store.debugLog("host blocked: \(detail)")
+                self?.makeStatusItem()
+            }
+        }
+        // 调试用：SUBCAP_OPEN_SETTINGS=1 直接停在设置的数据页
+        if ENV["SUBCAP_OPEN_SETTINGS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.openDataSettings()
+            }
+        }
         EditModeSync.fire = { [weak self] in self?.syncEditMode() }
         Resync.fire = { [weak self] in self?.store.syncFromSettings() }
         SettingsUIRefresh.fire = {}
@@ -2279,9 +2659,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         makeStatusItem()
-        if CommandLine.arguments.contains("--settings") {
-            settingsWindow.show()
-        }
         syncEditMode()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53, OverlaySettings.shared.editMode {     // ESC
@@ -2400,11 +2777,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: 首次启动：没有识别库就引导下载
 
     private func checkLibrariesAtLaunch() {
-        let root = OverlaySettings.dataRoot
+        let manifest = OverlaySettings.dataRoot.appendingPathComponent("GameSub/resources.json")
+        // 探针放到后台：系统弹授权框时 open() 会挂住，不能让它卡住启动主线程
         DispatchQueue.global(qos: .userInitiated).async {
-            let manifest = root.appendingPathComponent("GameSub/resources.json")
-            guard !FileManager.default.fileExists(atPath: manifest.path) else { return }
-            DispatchQueue.main.async { self.promptDownloadLibraries() }
+            let state = DiskAccess.probeWithTimeout(manifest)
+            DispatchQueue.main.async {
+                DiskAccess.lastKnownDenied = (state == .denied)
+                switch state {
+                case .denied:
+                    self.store.debugLog("launch probe denied: \(manifest.path)")
+                    self.makeStatusItem()
+                case .missing:
+                    self.promptDownloadLibraries()
+                case .ok:
+                    break
+                }
+            }
         }
     }
 
@@ -2584,6 +2972,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.button?.title = "字"
         }
         let menu = NSMenu()
+        // 权限没给的时候，第一眼就要看见这一条
+        if DiskAccess.lastKnownDenied {
+            menu.addItem(withTitle: "⚠︎ 识别库需要授权…", action: #selector(showAccessAlert), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
         // 识别
         if HostRunner.shared.available {
             let title = HostRunner.shared.running ? "停止识别"
@@ -2612,6 +3005,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openSettings() { settingsWindow.show() }
 
     @objc func aboutSubCap() { showNotice(markSeen: false) }
+
+    /// 不弹窗：直接开设置 → 数据，那里有「获取权限」按钮，点一下才会叫系统授权窗
+    @objc func showAccessAlert() {
+        openDataSettings()
+    }
+
+    func openDataSettings() {
+        settingsWindow.show()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .openDataTab, object: nil)
+        }
+    }
 
     @objc func toggleHost() {
         if HostRunner.shared.running {

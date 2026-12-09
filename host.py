@@ -325,6 +325,26 @@ def _filter_manifest(path: Path, only: str | None) -> Path | None:
     return Path(name)
 
 
+TEMP_MANIFEST_TTL = 3600
+
+
+def _sweep_temp_manifests(directory: Path, keep: Path | None = None) -> None:
+    """清掉上次被 kill / 异常退出留下的临时清单，别让库里越积越多。"""
+    try:
+        entries = list(directory.glob('.resources-*.json'))
+    except OSError:
+        return
+    now = time.time()
+    for path in entries:
+        if keep is not None and path == keep:
+            continue
+        try:
+            if now - path.stat().st_mtime > TEMP_MANIFEST_TTL:
+                path.unlink()
+        except OSError:
+            pass
+
+
 class Session:
     def __init__(self, resources, args, filtered=None):
         from gamesub.multi import MultiEngine
@@ -340,7 +360,6 @@ class Session:
         self.engine = MultiEngine(self.resources, args.npc_mode)
         self.engine.offset = args.offset_ms / 1000.0
         self.error = ''
-        self._temp_manifest = None
         self._police_caption_hold: dict = {}     # audio_id -> (caption, expires_at)
         self._police_card_hold = None            # (card, expires_at)
         self.started = time.monotonic()
@@ -719,6 +738,18 @@ def _watch_parent() -> None:
             os._exit(0)
 
 
+def _open_session(args) -> Session:
+    """--only 的临时清单在这里统一收尾：建不起来就地删，建成了交给 Session.close。"""
+    manifest = _filter_manifest(Path(args.resources), args.only)
+    _sweep_temp_manifests(Path(args.resources).parent, keep=manifest)
+    try:
+        return Session(Path(args.resources), args, filtered=manifest)
+    except BaseException:
+        if manifest is not None:
+            manifest.unlink(missing_ok=True)
+        raise
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='gta6-sub-host', description='采集卡音频 → 离线指纹匹配 → 字幕状态服务')
     p.add_argument('--resources', default=str(DEFAULT_RESOURCES))
@@ -755,7 +786,7 @@ def main(argv=None):
         return 0
 
     if args.selftest:
-        s = Session(Path(args.resources), args, filtered=_filter_manifest(Path(args.resources), args.only))
+        s = _open_session(args)
         n = sum(len(r.__dict__) for r in s.resources)
         print(json.dumps({'resources': [{'id': r.id, 'backend': r.backend, 'priority': r.priority}
                                         for r in s.resources],
@@ -766,7 +797,7 @@ def main(argv=None):
     if os.environ.get('GTA6_SUB_PARENT_WATCH') == '1':
         threading.Thread(target=_watch_parent, daemon=True).start()
 
-    s = Session(Path(args.resources), args, filtered=_filter_manifest(Path(args.resources), args.only))
+    s = _open_session(args)
     server = StateServer(s.snapshot, args.host, args.port)
     print(f'[host] 状态：http://{args.host}:{server.http.server_port}/state   浏览视图：http://{args.host}:{server.http.server_port}/', flush=True)
 
