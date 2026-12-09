@@ -412,7 +412,8 @@ class Session:
         line, line_src, upcoming, upcoming_src = music_lines(music)
         police = raw.get('police_status') or {}
         card = police_card(police)
-        log_police(card, police.get('raw') if isinstance(police.get('raw'), dict) else police)
+        log_police(card, police.get('raw') if isinstance(police.get('raw'), dict) else police,
+                   lines=police_lines(police))
         if card and card.get('state') and card.get('state') != 'clear':
             self._police_card_hold = (card, now + POLICE_CARD_HOLD)
         elif self._police_card_hold and self._police_card_hold[1] > now:
@@ -489,14 +490,15 @@ _last_police_signature = None
 LOGGING = os.environ.get('SUBCAP_LOG') == '1'      # 浮层里「记录调试日志」开关
 
 
-def log_police(card: dict, raw: dict) -> None:
+def log_police(card: dict, raw: dict, lines=None) -> None:
     """警频状态每次变化写一行，便于事后核对卡片为何出现/消失（仅调试日志开启时）。"""
     if not LOGGING:
         return
     global POLICE_LOG, _last_police_signature
     rows = card.get('rows') or []
+    lines = [str(x) for x in (lines or []) if str(x).strip()]
     signature = (card.get('state'), card.get('visual'), card.get('intel'),
-                 tuple((r.get('label'), r.get('value')) for r in rows))
+                 tuple((r.get('label'), r.get('value')) for r in rows), tuple(lines))
     if signature == _last_police_signature:
         return
     _last_police_signature = signature
@@ -514,6 +516,8 @@ def log_police(card: dict, raw: dict) -> None:
                f'intel={card.get("intel")} age={card.get("ageSeconds")} rows={len(rows)} keys=[{keys}]\n'
         for r in rows:
             line += f'         · {r.get("label")}: {r.get("value")}\n'
+        for text in lines[:4]:
+            line += f'         » {text[:120]}\n'
         with POLICE_LOG.open('a', encoding='utf-8') as fh:
             fh.write(line)
     except Exception:
@@ -521,7 +525,7 @@ def log_police(card: dict, raw: dict) -> None:
 
 
 POLICE_CAPTION_HOLD = 3.5      # 警频字幕最短停留（秒）
-POLICE_CARD_HOLD = 600.0   # 对齐上游：静默不删卡，只降低亮度        # 通缉卡在无新事实时的保持时间（秒）
+POLICE_CARD_HOLD = 180.0   # 无新事实时的保持时间（秒）；静默期间浮层自己会降低亮度
 
 SOURCE_LABEL = {'radio': '电台:', 'podcast': '播客:', 'npc': '路人:',
                 'police': '警频:', 'police_unified': '警频:', 'music': ''}
@@ -529,7 +533,12 @@ SOURCE_LABEL = {'radio': '电台:', 'podcast': '播客:', 'npc': '路人:',
 POLICE_STAGE = {'en_route': '前往中', 'on_scene': '已到场', 'on_scene_reported': '已到场',
                 'searching': '搜索中', 'pursuit': '追捕中', 'pursuing': '追捕中',
                 'holding': '待命', 'clear': '已解除', 'cleared': '已解除'}
-POLICE_PHASE = {'heat': '通缉：热度上升', 'wanted': '通缉中', 'search': '搜索中', 'clear': '通缉解除'}
+POLICE_PHASE = {'heat': '通缉：热度上升', 'heat_unknown': '通缉：热度上升',
+                'wanted': '通缉中', 'pursuit': '追捕中',
+                'search': '搜索中', 'clear': '通缉解除',
+                'visual_lost': '失去目标', 'lost': '失去目标',
+                'reported': '已报案', 'responding': '出警中',
+                'unknown': '警情未知'}
 
 
 def music_lines(music: dict) -> tuple[str, str, str, str]:
