@@ -107,8 +107,16 @@ chmod +x "$KIT/下载识别库.command"
 cat > "$KIT/启动.command" <<'EOS'
 #!/bin/bash
 cd "$(dirname "$0")"
+KIT="$(pwd)"
 [ -x venv/bin/python ] || { echo "先双击「安装.command」"; exit 1; }
 [ -f GameSub/resources.json ] || { echo "还没下载识别库：双击「下载识别库.command」"; exit 1; }
+
+# 让浮层认这个目录：宿主按脚本目录找库，浮层默认去 ~/Library/Application Support，
+# 不写这一行两边就会各找各的（表现为「设置里说还没有识别库」）
+CONF="$HOME/Library/Application Support/SubCap/config.json"
+mkdir -p "$(dirname "$CONF")"
+printf '{"dataRoot":"%s"}\n' "$KIT" > "$CONF"
+
 mkdir -p logs
 nohup ./venv/bin/python host.py --port 8766 > logs/host.log 2>&1 &
 sleep 3
@@ -131,6 +139,8 @@ SubCap —— macOS 离线声纹字幕浮层（安装包生成器版）
   2. 双击「下载识别库.command」   从上游 Releases 拉识别库并校验 SHA-256
                                 light 约 120 MB / street 约 220 MB / full 约 2.4 GB
   3. 双击「启动.command」        起识别（host.py）+ 开浮层（hud/SubCap.app）
+                                 会把 ~/Library/Application Support/SubCap/config.json
+                                 指向本目录，浮层和宿主才认同一个识别库
      首次若提示「无法打开，因为无法验证开发者」：右键 SubCap.app → 打开 → 再点「打开」
      （包内浮层是 ad-hoc 签名、未公证，系统会拦一次，只需这一次）
   4. 菜单栏字幕图标 → 设置…      先做下面「第一次校准」
