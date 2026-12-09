@@ -31,6 +31,16 @@ jobs:
           cp build/native/compat/libgamesub_compat.dylib vendor/gamesub/ || true
           cp build/native/stream/libgs_stream_native.dylib vendor/gamesub/ || true
 
+      - name: 安装打包依赖
+        run: |
+          python3 -m pip install --user --break-system-packages -q pyinstaller -r requirements.txt \
+            || python3 -m pip install --user -q pyinstaller -r requirements.txt
+
+      - name: 打包 macOS 应用（含识别宿主）
+        run: |
+          ./tools/build_app.sh --rebuild
+          cd dist && zip -qry SubCap-app.zip SubCap.app && ls -lh SubCap-app.zip
+
       - name: 打三个 profile 的安装包
         run: |
           for p in light street full; do

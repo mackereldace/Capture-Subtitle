@@ -11,7 +11,9 @@ HOST_SRC="$ROOT/dist/pyi/SubCapHost"
 if [ "${1:-}" = "--rebuild" ] || [ ! -x "$HOST_SRC/SubCapHost" ]; then
   echo "== 打包识别宿主（PyInstaller，约 1 分钟）=="
   rm -rf build/pyi dist/pyi
-  "$ROOT/venv/bin/pyinstaller" --noconfirm --clean --name SubCapHost --onedir \
+  PYI="$ROOT/venv/bin/pyinstaller"
+  [ -x "$PYI" ] || PYI="$(command -v pyinstaller)"
+  "$PYI" --noconfirm --clean --name SubCapHost --onedir \
     --paths vendor --add-data "vendor/gamesub:gamesub" \
     --add-binary "vendor/gamesub/libgamesub_compat.dylib:." \
     --add-binary "vendor/gamesub/libgs_stream_native.dylib:." \
