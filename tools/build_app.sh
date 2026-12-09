@@ -12,7 +12,9 @@ if [ "${1:-}" = "--rebuild" ] || [ ! -x "$HOST_SRC/SubCapHost" ]; then
   echo "== 打包识别宿主（PyInstaller，约 1 分钟）=="
   rm -rf build/pyi dist/pyi
   PYI="$ROOT/venv/bin/pyinstaller"
-  [ -x "$PYI" ] || PYI="$(command -v pyinstaller)"
+  [ -x "$PYI" ] || PYI="$ROOT/.venv-ci/bin/pyinstaller"
+  [ -x "$PYI" ] || PYI="$(command -v pyinstaller || true)"
+  [ -n "$PYI" ] && [ -x "$PYI" ] || { echo "找不到 pyinstaller：先在 venv 或 .venv-ci 里装 pip install pyinstaller"; exit 1; }
   "$PYI" --noconfirm --clean --name SubCapHost --onedir \
     --paths vendor --add-data "vendor/gamesub:gamesub" \
     --add-binary "vendor/gamesub/libgamesub_compat.dylib:." \

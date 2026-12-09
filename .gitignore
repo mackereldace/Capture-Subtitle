@@ -38,3 +38,6 @@ dist/
 
 # vendored 上游包里的缓存
 vendor/**/__pycache__/
+
+# CI 临时虚拟环境
+.venv-ci/

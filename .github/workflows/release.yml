@@ -33,8 +33,10 @@ jobs:
 
       - name: 安装打包依赖
         run: |
-          python3 -m pip install --user --break-system-packages -q pyinstaller -r requirements.txt \
-            || python3 -m pip install --user -q pyinstaller -r requirements.txt
+          python3 -m venv .venv-ci
+          ./.venv-ci/bin/pip install -q --upgrade pip
+          ./.venv-ci/bin/pip install -q pyinstaller -r requirements.txt
+          ./.venv-ci/bin/pyinstaller --version
 
       - name: 打包 macOS 应用（含识别宿主）
         run: |
