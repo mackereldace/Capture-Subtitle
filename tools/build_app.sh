@@ -8,7 +8,15 @@ ROOT="$(pwd)"
 APP="$ROOT/dist/SubCap.app"
 HOST_SRC="$ROOT/dist/pyi/SubCapHost"
 
-if [ "${1:-}" = "--rebuild" ] || [ ! -x "$HOST_SRC/SubCapHost" ]; then
+NEED_REBUILD=0
+[ "${1:-}" = "--rebuild" ] && NEED_REBUILD=1
+if [ ! -x "$HOST_SRC/SubCapHost" ]; then NEED_REBUILD=1; fi
+if [ "$NEED_REBUILD" = "0" ]; then
+  # host.py 或 vendor/ 比产物新 → 必须重打，否则跑的是旧宿主
+  if [ "$ROOT/host.py" -nt "$HOST_SRC/SubCapHost" ]; then NEED_REBUILD=1; fi
+  if [ -n "$(find "$ROOT/vendor" -newer "$HOST_SRC/SubCapHost" -print -quit 2>/dev/null)" ]; then NEED_REBUILD=1; fi
+fi
+if [ "$NEED_REBUILD" = "1" ]; then
   echo "== 打包识别宿主（PyInstaller，约 1 分钟）=="
   rm -rf build/pyi dist/pyi
   PYI="$ROOT/venv/bin/pyinstaller"

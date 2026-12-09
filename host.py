@@ -480,7 +480,10 @@ def log_police(card: dict, raw: dict) -> None:
         POLICE_LOG = data_root() / 'police.log'
     try:
         if POLICE_LOG.exists() and POLICE_LOG.stat().st_size > POLICE_LOG_MAX:
-            POLICE_LOG.unlink()
+            rotated = POLICE_LOG.with_suffix('.log.1')
+            if rotated.exists():
+                rotated.unlink()
+            POLICE_LOG.rename(rotated)          # 轮转不丢：旧内容进 police.log.1
         stamp = time.strftime('%H:%M:%S')
         keys = ','.join(sorted(k for k in raw.keys() if not k.startswith('_'))) if isinstance(raw, dict) else ''
         line = f'{stamp} state={card.get("state") or "-"} visual={card.get("visual") or "-"} ' \
