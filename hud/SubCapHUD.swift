@@ -1793,9 +1793,6 @@ struct SettingsView: View {
                 Toggle("记录调试日志", isOn: $store.debugLog)
             } header: {
                 Text("调试")
-            } footer: {
-                Text("默认关闭。打开后识别宿主重启，才会在识别库目录旁的配置目录写 host.log / police.log，浮层写 save-debug.log；排完错记得关掉。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {
