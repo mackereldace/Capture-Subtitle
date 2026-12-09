@@ -12,6 +12,7 @@ PROFILE="${1:-light}"
 MODE="${2:-download}"          # download | --bundle
 OUT="${3:-$ROOT/dist}"
 NAME="SubCap-$PROFILE"
+VERSION="${VERSION:-$(cat "$ROOT/VERSION" 2>/dev/null || echo 0.0.0)}"
 KIT="$OUT/$NAME"
 # 本地有 venv 就用它，CI/干净环境退回系统 python
 if [ -x "$ROOT/venv/bin/python" ]; then
@@ -126,8 +127,8 @@ read -n 1 -s -r -p "按任意键关闭本窗口（识别继续跑）…"
 EOS
 chmod +x "$KIT/启动.command"
 
-cat > "$KIT/README.txt" <<'EOT'
-SubCap —— macOS 离线声纹字幕浮层（安装包生成器版）
+cat > "$KIT/README.txt" <<EOT
+SubCap v${VERSION} —— macOS 离线声纹字幕浮层（安装包生成器版）
 
 一、需要
   · macOS 13+，Apple Silicon（包内浮层是 arm64 构建；Intel 需自行编译）

@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 APP="build/SubCapPanel.app"
+VERSION="${VERSION:-$(cat ../VERSION 2>/dev/null || echo 0.0.0)}"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -parse-as-library -o "$APP/Contents/MacOS/SubCapPanel" SubCapPanel.swift
@@ -15,7 +16,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.mackerel.gta6sub.panel</string>
   <key>CFBundleExecutable</key><string>SubCapPanel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

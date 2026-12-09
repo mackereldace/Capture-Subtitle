@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 APP="build/SubCap.app"
+VERSION="${VERSION:-$(cat ../VERSION 2>/dev/null || echo 0.0.0)}"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -o "$APP/Contents/MacOS/SubCap" SubCapHUD.swift
@@ -14,6 +15,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>GTA6 字幕浮层</string>
   <key>CFBundleIdentifier</key><string>com.mackerel.subcap.dev</string>
   <key>CFBundleExecutable</key><string>SubCap</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

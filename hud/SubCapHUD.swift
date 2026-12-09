@@ -2739,8 +2739,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()
                         .frame(width: 44, height: 44)
-                    Text("关于 SubCap")
-                        .font(.system(size: 15, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("关于 SubCap")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("版本 " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Text(lead)

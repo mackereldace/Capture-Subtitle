@@ -14,6 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 版本号
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          if ! echo "$v" | grep -Eq '^[0-9]+\.[0-9]+'; then v="$(cat VERSION)"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "构建版本：$v"
+
       - name: 环境
         run: |
           brew install portaudio cmake
