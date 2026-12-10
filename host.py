@@ -412,8 +412,11 @@ class Session:
         line, line_src, upcoming, upcoming_src = music_lines(music)
         police = raw.get('police_status') or {}
         card = police_card(police)
+        police_texts = [(c.get('label') or '警频') + (c.get('zh') or c.get('src') or '')
+                        for c in caps if (c.get('channel') == 'police_unified'
+                                          or (c.get('label') or '').startswith('警频'))]
         log_police(card, police.get('raw') if isinstance(police.get('raw'), dict) else police,
-                   lines=police_lines(police))
+                   lines=police_lines(police), captions=police_texts)
         if card and card.get('state') and card.get('state') != 'clear':
             self._police_card_hold = (card, now + POLICE_CARD_HOLD)
         elif self._police_card_hold and self._police_card_hold[1] > now:
@@ -490,15 +493,16 @@ _last_police_signature = None
 LOGGING = os.environ.get('SUBCAP_LOG') == '1'      # 浮层里「记录调试日志」开关
 
 
-def log_police(card: dict, raw: dict, lines=None) -> None:
+def log_police(card: dict, raw: dict, lines=None, captions=None) -> None:
     """警频状态每次变化写一行，便于事后核对卡片为何出现/消失（仅调试日志开启时）。"""
     if not LOGGING:
         return
     global POLICE_LOG, _last_police_signature
     rows = card.get('rows') or []
     lines = [str(x) for x in (lines or []) if str(x).strip()]
+    captions = [str(x) for x in (captions or []) if str(x).strip()]
     signature = (card.get('state'), card.get('visual'), card.get('intel'),
-                 tuple((r.get('label'), r.get('value')) for r in rows), tuple(lines))
+                 tuple((r.get('label'), r.get('value')) for r in rows), tuple(lines), tuple(captions))
     if signature == _last_police_signature:
         return
     _last_police_signature = signature
@@ -518,6 +522,8 @@ def log_police(card: dict, raw: dict, lines=None) -> None:
             line += f'         · {r.get("label")}: {r.get("value")}\n'
         for text in lines[:4]:
             line += f'         » {text[:120]}\n'
+        for text in captions[:3]:
+            line += f'         ❝ {text[:160]}\n'
         with POLICE_LOG.open('a', encoding='utf-8') as fh:
             fh.write(line)
     except Exception:
@@ -530,7 +536,12 @@ POLICE_CARD_HOLD = 180.0   # 无新事实时的保持时间（秒）；静默期
 SOURCE_LABEL = {'radio': '电台:', 'podcast': '播客:', 'npc': '路人:',
                 'police': '警频:', 'police_unified': '警频:', 'music': ''}
 
-POLICE_STAGE = {'en_route': '前往中', 'on_scene': '已到场', 'on_scene_reported': '已到场',
+POLICE_STAGE = {'requested': '已请求', 'ordered': '已下令', 'authorized': '已批准',
+                'dispatched': '已派出', 'en_route': '前往中', 'arriving': '即将到场',
+                'expected': '预计到场', 'on_scene': '已到场', 'on_scene_reported': '已到场',
+                'deploying': '部署中', 'withdrawing': '撤离中', 'withdrawn': '已撤离',
+                'returning': '返程', 'refueling': '补给中', 'unavailable': '不可用',
+                'reported': '通报',
                 'searching': '搜索中', 'pursuit': '追捕中', 'pursuing': '追捕中',
                 'holding': '待命', 'clear': '已解除', 'cleared': '已解除'}
 POLICE_PHASE = {'heat': '通缉：热度上升', 'heat_unknown': '通缉：热度上升',
